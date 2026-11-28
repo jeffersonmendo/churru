@@ -1,5 +1,4 @@
-import React from "react";
-
-export default function page() {
-  return <div>page</div>;
+import { AuthForm } from "@/components/auth/auth-form";
+export default function ResetPasswordPage() {
+  return <AuthForm mode="reset" />;
 }

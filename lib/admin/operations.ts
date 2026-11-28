@@ -1,0 +1,576 @@
+import type { Database, Json } from "@/lib/database.types";
+export type FieldKind =
+  | "text"
+  | "textarea"
+  | "email"
+  | "url"
+  | "integer"
+  | "money"
+  | "percent"
+  | "boolean"
+  | "select"
+  | "date"
+  | "datetime"
+  | "time"
+  | "uuid"
+  | "hidden"
+  | "groups"
+  | "consumables"
+  | "purchase-items"
+  | "hours"
+  | "exceptions";
+export type Option = { value: string; label: string };
+export type FieldSpec = {
+  key: string;
+  label: string;
+  kind?: FieldKind;
+  required?: boolean;
+  options?: Option[];
+  source?: "products" | "categories" | "suppliers";
+  help?: string;
+  default?: Json;
+  min?: number;
+  max?: number;
+};
+export type OperationSpec = {
+  title: string;
+  description: string;
+  rpc: keyof Database["api"]["Functions"];
+  fields: FieldSpec[];
+  confirm?: boolean;
+  roles?: ("owner" | "admin" | "kitchen" | "pickup")[];
+};
+const f = (
+  key: string,
+  label: string,
+  kind: FieldKind = "text",
+  extra: Partial<FieldSpec> = {},
+): FieldSpec => ({ key, label, kind, required: true, ...extra });
+const choose = (...values: string[]) =>
+  values.map((v) => ({
+    value: v,
+    label: v.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+  }));
+const reason = f("p_reason", "Reason", "textarea", {
+  help: "Saved in the activity log.",
+});
+const order = f("p_order", "Order ID", "hidden");
+const product = f("p_product", "Product", "select", { source: "products" });
+const amount = f("p_amount_cents", "Amount (USD)", "money", { min: 1 });
+const date = f("p_date", "Date", "date");
+const quantity = f("p_quantity", "Quantity", "integer", { min: 1 });
+export const operations = {
+  category: {
+    title: "Add category",
+    description: "Organize your catalog without affecting historical orders.",
+    rpc: "admin_save_category",
+    fields: [
+      f("p_id", "ID", "hidden"),
+      f("p_name", "Name"),
+      f("p_slug", "URL slug"),
+      f("p_sort_order", "Display order", "integer", { default: 0 }),
+    ],
+  },
+  product: {
+    title: "Save product",
+    description:
+      "Changes apply to future purchases. Accepted orders retain their original details.",
+    rpc: "admin_save_product",
+    fields: [
+      f("p_id", "ID", "hidden"),
+      f("category_id", "Category", "select", { source: "categories" }),
+      f("sku", "SKU"),
+      f("name", "Name"),
+      f("description", "Description", "textarea", { required: false }),
+      f("image_url", "Image URL", "url", { required: false }),
+      f("unit_cost_cents", "Unit cost (USD)", "money", { default: "0.00" }),
+      f("supplement_cents", "Supplement (USD)", "money", { default: "0.00" }),
+      f("ingredients", "Ingredients, separated by commas", "text", {
+        required: false,
+      }),
+      f("allergens", "Allergens, separated by commas", "text", {
+        required: false,
+      }),
+      f("sort_order", "Display order", "integer", { default: 0 }),
+      f("active", "Available in the catalog", "boolean", { default: true }),
+      f("track_inventory", "Track inventory", "boolean", { default: true }),
+      f("archived_at", "Archive date (leave blank to unarchive)", "datetime", {
+        required: false,
+      }),
+    ],
+  },
+  combo: {
+    title: "Save combo",
+    description:
+      "Define exact selection quantities and real components. Changes never rewrite existing orders.",
+    rpc: "admin_save_combo",
+    fields: [
+      f("p_id", "ID", "hidden"),
+      f("name", "Name"),
+      f("slug", "URL slug"),
+      f("description", "Description", "textarea", { required: false }),
+      f("base_price_cents", "Base price (USD)", "money"),
+      f("active", "Active", "boolean", { default: false }),
+      f("sort_order", "Display order", "integer", { default: 0 }),
+      f("archived_at", "Archive date (optional)", "datetime", {
+        required: false,
+      }),
+      f("p_groups", "Selection groups", "groups"),
+      f("p_consumables", "Required consumables", "consumables", {
+        required: false,
+        default: [],
+      }),
+    ],
+  },
+  inventory: {
+    title: "Adjust inventory",
+    description: "Every adjustment is recorded. Held units cannot be removed.",
+    rpc: "admin_adjust_inventory",
+    fields: [
+      product,
+      f("p_kind", "Movement", "select", {
+        options: choose("restock", "adjustment", "waste", "internal_use"),
+      }),
+      f("p_delta", "Unit change", "integer", {
+        help: "Positive adds stock. Negative removes stock. Waste/internal use must be negative.",
+      }),
+      f("p_unit_cost_cents", "Cost per added unit (USD)", "money", {
+        required: false,
+      }),
+      reason,
+    ],
+  },
+  plan: {
+    title: "Plan production",
+    description:
+      "A plan does not add inventory. Record actual production separately.",
+    rpc: "admin_plan_production",
+    fields: [
+      date,
+      product,
+      f("p_quantity", "Planned quantity", "integer", { min: 0 }),
+      f("p_note", "Note", "textarea", { required: false }),
+    ],
+  },
+  production: {
+    title: "Record production",
+    description: "Adds the actual completed units and records their cost.",
+    rpc: "admin_record_production",
+    fields: [
+      product,
+      quantity,
+      f("p_unit_cost_cents", "Cost per unit (USD)", "money"),
+      f("p_plan", "Plan ID (optional)", "uuid", { required: false }),
+    ],
+  },
+  supplier: {
+    title: "Save supplier",
+    description: "Keep your supplier details in one place.",
+    rpc: "admin_save_supplier",
+    fields: [
+      f("p_id", "ID", "hidden"),
+      f("p_name", "Supplier name"),
+      f("email", "Email", "email", { required: false }),
+      f("phone", "Phone", "text", { required: false }),
+      f("note", "Notes", "textarea", { required: false }),
+      f("p_active", "Active", "boolean", { default: true }),
+    ],
+  },
+  purchase: {
+    title: "Record inventory purchase",
+    description:
+      "Restocks inventory and captures purchase cost. Do not also enter it as an operating expense.",
+    rpc: "admin_record_purchase",
+    fields: [
+      f("p_supplier", "Supplier", "select", {
+        source: "suppliers",
+        required: false,
+      }),
+      date,
+      f("p_reference", "Reference", "text", { required: false }),
+      f("p_receipt_path", "Receipt reference / URL", "text", {
+        required: false,
+      }),
+      f("p_items", "Purchase items", "purchase-items"),
+    ],
+  },
+  expense: {
+    title: "Record operating expense",
+    description:
+      "Do not duplicate inventory purchases or costs already included in product unit costs.",
+    rpc: "admin_record_expense",
+    fields: [
+      f("p_category", "Category", "select", {
+        options: choose(
+          "ingredients",
+          "oil",
+          "gas",
+          "maintenance",
+          "permits",
+          "insurance",
+          "infrastructure",
+          "other",
+        ),
+      }),
+      f("p_description", "Description"),
+      amount,
+      date,
+      f("p_receipt_path", "Receipt reference / URL", "text", {
+        required: false,
+      }),
+    ],
+  },
+  payment: {
+    title: "Verify received payment",
+    description:
+      "Check the actual funds in your bank before recording a Zelle receipt. Cash must equal the outstanding balance.",
+    rpc: "admin_record_payment",
+    confirm: true,
+    roles: ["owner", "admin", "pickup"],
+    fields: [
+      order,
+      amount,
+      f("p_declaration", "Declaration ID (Zelle)", "uuid", { required: false }),
+      f("p_payer_name", "Verified payer name", "text", { required: false }),
+      f("p_bank_date", "Bank date in California", "date", { required: false }),
+      f("p_bank_reference", "Bank reference", "text", { required: false }),
+      f(
+        "p_acknowledge_duplicates",
+        "I checked the bank and confirm any matching transfer is legitimate",
+        "boolean",
+        { default: false },
+      ),
+    ],
+  },
+  declareZelle: {
+    title: "Record customer transfer declaration",
+    description:
+      "Record what the customer reported. This does not verify the money or confirm the order.",
+    rpc: "admin_record_zelle_declaration",
+    fields: [order, f("p_payer_name", "Reported payer name"), amount, reason],
+  },
+  refund: {
+    title: "Record completed refund",
+    description:
+      "This records a refund you already made outside Churru. It does not transfer money.",
+    rpc: "admin_record_refund",
+    confirm: true,
+    fields: [
+      order,
+      amount,
+      reason,
+      f("p_reference", "Bank reference", "text", { required: false }),
+    ],
+  },
+  review: {
+    title: "Resolve payment review",
+    description:
+      "Verify funds and stock before accepting. A cancellation may still require a separate refund.",
+    rpc: "admin_resolve_payment_review",
+    confirm: true,
+    fields: [
+      order,
+      f("p_action", "Resolution", "select", {
+        options: choose("accept", "cancel"),
+      }),
+      reason,
+    ],
+  },
+  issue: {
+    title: "Report order issue",
+    description:
+      "The customer sees the public message, never your internal note.",
+    rpc: "admin_report_issue",
+    fields: [
+      order,
+      f("p_kind", "Issue type", "select", {
+        options: choose(
+          "payment_missing",
+          "payer_mismatch",
+          "underpayment",
+          "overpayment",
+          "possible_duplicate",
+          "late_payment",
+          "review_overdue",
+          "other",
+        ),
+      }),
+      f("p_public_message", "Customer-facing message", "textarea"),
+      f("p_internal_note", "Internal note", "textarea", { required: false }),
+    ],
+  },
+  resolveIssue: {
+    title: "Resolve issue",
+    description: "Keep a clear record of how the issue was resolved.",
+    rpc: "admin_resolve_issue",
+    fields: [
+      f("p_issue", "Issue ID", "hidden"),
+      f("p_resolution", "Resolution", "textarea"),
+    ],
+  },
+  cancel: {
+    title: "Cancel order",
+    description:
+      "Before preparation, recoverable units are released. Prepared components become waste. Declared payments must be resolved in payment review.",
+    rpc: "admin_cancel_order",
+    confirm: true,
+    fields: [
+      order,
+      reason,
+      f("p_no_show", "Mark as not collected", "boolean", { default: false }),
+    ],
+  },
+  extend: {
+    title: "Extend reservation",
+    description:
+      "Extend an active unpaid hold or its administrative payment-review deadline.",
+    rpc: "admin_extend_reservation",
+    fields: [
+      order,
+      f("p_minutes", "Minutes from now", "integer", {
+        min: 1,
+        max: 1440,
+        default: 10,
+      }),
+      reason,
+    ],
+  },
+  revoke: {
+    title: "Revoke tracking link",
+    description:
+      "The existing customer link will immediately stop showing the order.",
+    rpc: "admin_revoke_tracking",
+    confirm: true,
+    fields: [order, reason],
+  },
+  advance: {
+    title: "Update kitchen stage",
+    description:
+      "Only the next valid stage is accepted. Delivery requires verified payment.",
+    rpc: "admin_advance_order",
+    roles: ["owner", "admin", "kitchen", "pickup"],
+    fields: [
+      order,
+      f("p_target", "Stage", "select", {
+        options: choose("preparing", "packing", "ready", "delivered"),
+      }),
+    ],
+  },
+  eta: {
+    title: "Update preparation estimate",
+    description: "Changes of at least five minutes create a customer update.",
+    rpc: "admin_set_eta",
+    roles: ["owner", "admin", "kitchen"],
+    fields: [order, f("p_ready_at", "Expected ready time", "datetime"), reason],
+  },
+  batch: {
+    title: "Start cooking batch",
+    description:
+      "Assign churro components from the kitchen queue. The server enforces capacity and prevents double assignment.",
+    rpc: "admin_start_batch",
+    roles: ["owner", "admin", "kitchen"],
+    fields: [
+      f("p_basket", "Basket number", "integer", { min: 1, default: 1 }),
+      f("p_items", "Batch components", "purchase-items"),
+    ],
+  },
+  completeBatch: {
+    title: "Complete batch",
+    description:
+      "Confirm cooking is complete. The basket then enters its recovery interval.",
+    rpc: "admin_complete_batch",
+    roles: ["owner", "admin", "kitchen"],
+    fields: [f("p_batch", "Batch ID", "hidden")],
+  },
+  manualCash: {
+    title: "Accept manual cash order",
+    description:
+      "Confirm the customer has agreed to this order. Payment is collected during pickup.",
+    rpc: "admin_accept_manual_cash",
+    fields: [order, reason],
+  },
+  business: {
+    title: "Business operation",
+    description:
+      "Open only after the menu, tax, hours, costs, stock and payment details are ready.",
+    rpc: "admin_configure_business",
+    fields: [
+      f("name", "Business name"),
+      f("operating_mode", "Operation", "select", {
+        options: choose("open", "paused", "closed", "sold_out"),
+      }),
+      f("launch_ready", "Launch setup is complete", "boolean", {
+        default: false,
+      }),
+      f("tax_rate_bps", "Tax rate (%)", "percent", {
+        required: false,
+        help: "Leave blank if unconfirmed. An explicit 0 means a confirmed zero rate.",
+      }),
+      f("tax_inclusive", "Prices include tax", "boolean", { default: false }),
+      f("pickup_instructions", "Pickup instructions", "textarea", {
+        required: false,
+      }),
+      reason,
+    ],
+  },
+  kitchenSettings: {
+    title: "Kitchen capacity",
+    description:
+      "Use measured capacity and safe cooking times for your actual equipment.",
+    rpc: "admin_configure_business",
+    fields: [
+      f("basket_count", "Number of baskets", "integer", { min: 1, max: 20 }),
+      f("basket_capacity", "Churros per basket", "integer", {
+        min: 1,
+        max: 100,
+      }),
+      f("cook_seconds", "Cooking time (seconds)", "integer", {
+        min: 1,
+        max: 7200,
+      }),
+      f("recovery_seconds", "Recovery time (seconds)", "integer", {
+        min: 0,
+        max: 3600,
+      }),
+      f("pack_seconds", "Packing time (seconds)", "integer", {
+        min: 0,
+        max: 3600,
+      }),
+      f("max_wait_minutes", "Maximum wait (minutes)", "integer", {
+        min: 1,
+        max: 480,
+      }),
+      reason,
+    ],
+  },
+  policies: {
+    title: "Reservation & tracking policies",
+    description:
+      "These settings apply to new orders; existing order snapshots remain unchanged.",
+    rpc: "admin_configure_business",
+    fields: [
+      f("reservation_minutes", "Unpaid reservation (minutes)", "integer", {
+        min: 1,
+        max: 120,
+      }),
+      f("review_minutes", "Review escalation (minutes)", "integer", {
+        min: 1,
+        max: 1440,
+      }),
+      f("tracking_hours", "Tracking validity (hours)", "integer", {
+        min: 1,
+        max: 168,
+      }),
+      f("tracking_starts_at", "Tracking starts", "select", {
+        options: choose("created_at", "completed_at"),
+      }),
+      f("queue_policy", "Kitchen priority", "select", {
+        options: choose("accepted_at", "created_at"),
+      }),
+      reason,
+    ],
+  },
+  brand: {
+    title: "Website & brand",
+    description:
+      "Public information only. Never put credentials or private data in these fields.",
+    rpc: "admin_configure_business",
+    fields: [
+      f("headline", "Homepage headline", "text", { required: false }),
+      f("description", "Homepage description", "textarea", { required: false }),
+      f("logo_url", "Logo URL", "url", { required: false }),
+      f("contact", "Public contact", "text", { required: false }),
+      f("instagram_url", "Instagram URL", "url", { required: false }),
+      f("allergen_notice", "Allergen notice", "textarea", { required: false }),
+      f("cancellation_policy", "Cancellation & refund policy", "textarea", {
+        required: false,
+      }),
+      reason,
+    ],
+  },
+  paymentSettings: {
+    title: "Payment method settings",
+    description:
+      "Existing orders keep their original payment instructions. Never store bank passwords here.",
+    rpc: "admin_configure_payment",
+    fields: [
+      f("p_method", "Method", "select", { options: choose("zelle", "cash") }),
+      f("p_enabled", "Enabled", "boolean", { default: false }),
+      f("p_recipient", "Recipient", "text", { required: false }),
+      f("p_identifier", "Zelle email / identifier", "text", {
+        required: false,
+      }),
+      f("p_instructions", "Payment instructions", "textarea", {
+        required: false,
+      }),
+      reason,
+    ],
+  },
+  hours: {
+    title: "Business hours",
+    description:
+      "Use California time. Overnight service must be split across days. Date exceptions override weekly hours.",
+    rpc: "admin_set_hours",
+    fields: [
+      f("p_hours", "Weekly hours", "hours"),
+      f("p_exceptions", "Date exceptions", "exceptions", {
+        required: false,
+        default: [],
+      }),
+      reason,
+    ],
+  },
+  template: {
+    title: "Transactional message",
+    description:
+      "Editable text is not a paid WhatsApp template. Keep {order_number}, {total}, and {tracking_url} placeholders when needed.",
+    rpc: "admin_set_message_template",
+    fields: [
+      f("p_event_type", "Event", "select", {
+        options: choose(
+          "received",
+          "confirmed",
+          "payment_declared",
+          "payment_verified",
+          "payment_method_changed",
+          "payer_corrected",
+          "preparing",
+          "packing",
+          "ready",
+          "customer_arrived",
+          "delivered",
+          "eta_updated",
+          "issue_reported",
+          "issue_resolved",
+          "cancelled",
+          "expired",
+          "no_show",
+          "refund_recorded",
+        ),
+      }),
+      f("p_body", "Message", "textarea"),
+      f("p_enabled", "Enabled", "boolean", { default: true }),
+    ],
+  },
+  notification: {
+    title: "Reconcile delivery outcome",
+    description:
+      "Check the provider before retrying an uncertain message to avoid sending it twice.",
+    rpc: "admin_resolve_notification",
+    confirm: true,
+    fields: [
+      f("p_notification", "Notification ID", "hidden"),
+      f("p_action", "Resolution", "select", {
+        options: choose("retry", "sent", "skip"),
+      }),
+      f("p_provider_message_id", "Provider message ID", "text", {
+        required: false,
+      }),
+      reason,
+    ],
+  },
+} satisfies Record<string, OperationSpec>;
+export type Operation = keyof typeof operations;
+export function operationSpec(name: Operation): OperationSpec {
+  return operations[name];
+}

@@ -1,4 +1,14 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Churru
+
+Product scope: [`churru.md`](churru.md).
+
+Admin setup, modules, owner provisioning, and tests: [`docs/admin-panel.md`](docs/admin-panel.md).
+
+Database architecture, RPC contracts, setup, security, tests, and launch checklist:
+[`docs/supabase-backend.md`](docs/supabase-backend.md).
+
+The database is RPC-only: business tables are private and the exposed `api` schema
+contains no tables. Generated TypeScript contracts are in `lib/database.types.ts`.
 
 ## Getting Started
 

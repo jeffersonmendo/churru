@@ -1,0 +1,102 @@
+"use client";
+import Link from "next/link";
+import { useTransition } from "react";
+import { HugeiconsIcon } from "@hugeicons/react";
+import {
+  ArrowDown01Icon,
+  Settings01Icon,
+  Logout01Icon,
+  Store01Icon,
+  LockPasswordIcon,
+} from "@hugeicons/core-free-icons";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
+import { SidebarMenuButton, useSidebar } from "@/components/ui/sidebar";
+import { Spinner } from "@/components/ui/spinner";
+import { signOut } from "@/app/auth/actions";
+import { canAccess, type StaffRole } from "@/lib/admin/navigation";
+export function AccountMenu({
+  email,
+  role,
+}: {
+  email: string;
+  role: StaffRole;
+}) {
+  const { isMobile, setOpenMobile } = useSidebar();
+  const [pending, startTransition] = useTransition();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={<SidebarMenuButton size="lg" aria-label="Open account menu" />}
+      >
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted font-medium">
+          {email[0]?.toUpperCase()}
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col text-left">
+          <span className="truncate">{email}</span>
+          <span className="text-xs capitalize text-muted-foreground">
+            {role}
+          </span>
+        </span>
+        <HugeiconsIcon icon={ArrowDown01Icon} className="ml-auto" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        side={isMobile ? "bottom" : "right"}
+        align="end"
+        sideOffset={8}
+        className="min-w-60"
+      >
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>
+            <span className="block truncate">{email}</span>
+            <span className="capitalize">{role} account</span>
+          </DropdownMenuLabel>
+          {canAccess(role, "settings") && (
+            <DropdownMenuItem
+              render={<Link href="/admin/settings" />}
+              onClick={() => setOpenMobile(false)}
+            >
+              <HugeiconsIcon icon={Settings01Icon} />
+              Settings
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem
+            render={<Link href="/reset-password" />}
+            onClick={() => setOpenMobile(false)}
+          >
+            <HugeiconsIcon icon={LockPasswordIcon} />
+            Change password
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            render={<Link href="/" target="_blank" rel="noreferrer" />}
+          >
+            <HugeiconsIcon icon={Store01Icon} />
+            View storefront
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuItem
+            variant="destructive"
+            disabled={pending}
+            onClick={() =>
+              startTransition(async () => {
+                await signOut();
+              })
+            }
+          >
+            {pending ? <Spinner /> : <HugeiconsIcon icon={Logout01Icon} />}Sign
+            out
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
