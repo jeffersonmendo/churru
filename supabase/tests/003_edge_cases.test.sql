@@ -63,7 +63,7 @@ reset role;
 select is(api.get_menu()->'business'->>'status','temporarily_unavailable','All sauce units reserved is temporary unavailability, not definitive sellout');
 set local role authenticated;
 select pg_temp.owner_claims();
-select lives_ok($$select api.admin_cancel_order('release-held-001',current_setting('test.held_order')::uuid,'Customer changed mind')$$,'Unpaid cancellation releases all held components');
+select lives_ok($$select api.admin_cancel_order('release-held-001',current_setting('test.held_order')::uuid,'Customer changed mind',false,'customer_request')$$,'Unpaid cancellation releases all held components');
 reset role;
 select is(api.get_menu()->'business'->>'status','open','Released units restore menu availability automatically');
 

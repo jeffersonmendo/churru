@@ -1,5 +1,13 @@
 "use client";
+import { useId } from "react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+  CardContent,
+} from "@/components/ui/card";
 import {
   ChartContainer,
   ChartTooltip,
@@ -12,13 +20,40 @@ import {
   EmptyDescription,
 } from "@/components/ui/empty";
 import { rows, number, text } from "@/lib/admin/format";
-export function ReportChart({
-  data,
-  kind = "hourly",
-}: {
+type ReportChartProps = {
   data: unknown;
   kind?: "hourly" | "channel";
-}) {
+};
+
+export function ReportChartCard({
+  title,
+  description,
+  ...chart
+}: ReportChartProps & { title: string; description: string }) {
+  const id = useId();
+  return (
+    <Card
+      className="min-w-0"
+      role="region"
+      aria-labelledby={`${id}-title`}
+      aria-describedby={`${id}-description`}
+    >
+      <CardHeader>
+        <CardTitle>
+          <h2 id={`${id}-title`}>{title}</h2>
+        </CardTitle>
+        <CardDescription id={`${id}-description`}>
+          {description}
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ReportChart {...chart} />
+      </CardContent>
+    </Card>
+  );
+}
+
+export function ReportChart({ data, kind = "hourly" }: ReportChartProps) {
   const entries = rows(data).map((r) => ({
     label: kind === "hourly" ? `${number(r.local_hour)}:00` : text(r.source),
     value:

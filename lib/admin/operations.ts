@@ -1,9 +1,15 @@
+import { fieldHelp } from "./field-help";
+import type { ImageBucket } from "./images";
 import type { Database, Json } from "@/lib/database.types";
 export type FieldKind =
   | "text"
   | "textarea"
+  | "reason"
   | "email"
+  | "tel"
+  | "tags"
   | "url"
+  | "image"
   | "integer"
   | "money"
   | "percent"
@@ -28,9 +34,11 @@ export type FieldSpec = {
   options?: Option[];
   source?: "products" | "categories" | "suppliers";
   help?: string;
+  placeholder?: string;
   default?: Json;
   min?: number;
   max?: number;
+  image?: { bucket: ImageBucket; fit?: "cover" | "contain" };
 };
 export type OperationSpec = {
   title: string;
@@ -45,14 +53,30 @@ const f = (
   label: string,
   kind: FieldKind = "text",
   extra: Partial<FieldSpec> = {},
-): FieldSpec => ({ key, label, kind, required: true, ...extra });
+): FieldSpec => ({
+  key,
+  label,
+  kind,
+  required: true,
+  help: fieldHelp({ key, label, kind }),
+  ...extra,
+});
 const choose = (...values: string[]) =>
   values.map((v) => ({
     value: v,
     label: v.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase()),
   }));
-const reason = f("p_reason", "Reason", "textarea", {
-  help: "Saved in the activity log.",
+const reason = f("p_reason", "Reason", "reason", {
+  required: false,
+  options: choose(
+    "routine_update",
+    "correction",
+    "customer_request",
+    "stock_count",
+    "damaged_product",
+    "operational_change",
+  ),
+  help: "Choose a common reason, write your own, or leave it blank. Saved in the activity log.",
 });
 const order = f("p_order", "Order ID", "hidden");
 const product = f("p_product", "Product", "select", { source: "products" });
@@ -65,7 +89,7 @@ export const operations = {
     description: "Organize your catalog without affecting historical orders.",
     rpc: "admin_save_category",
     fields: [
-      f("p_id", "ID", "hidden"),
+      f("p_id", "ID", "hidden", { required: false }),
       f("p_name", "Name"),
       f("p_slug", "URL slug"),
       f("p_sort_order", "Display order", "integer", { default: 0 }),
@@ -77,24 +101,27 @@ export const operations = {
       "Changes apply to future purchases. Accepted orders retain their original details.",
     rpc: "admin_save_product",
     fields: [
-      f("p_id", "ID", "hidden"),
+      f("p_id", "ID", "hidden", { required: false }),
       f("category_id", "Category", "select", { source: "categories" }),
       f("sku", "SKU"),
-      f("name", "Name"),
+      f("name", "Name", "text", { placeholder: "e.g. Cheese churro" }),
       f("description", "Description", "textarea", { required: false }),
-      f("image_url", "Image URL", "url", { required: false }),
+      f("image_url", "Product image", "image", {
+        required: false,
+        image: { bucket: "product-images" },
+      }),
       f("unit_cost_cents", "Unit cost (USD)", "money", { default: "0.00" }),
       f("supplement_cents", "Supplement (USD)", "money", { default: "0.00" }),
-      f("ingredients", "Ingredients, separated by commas", "text", {
+      f("ingredients", "Ingredients", "tags", {
         required: false,
       }),
-      f("allergens", "Allergens, separated by commas", "text", {
+      f("allergens", "Allergens", "tags", {
         required: false,
       }),
       f("sort_order", "Display order", "integer", { default: 0 }),
       f("active", "Available in the catalog", "boolean", { default: true }),
       f("track_inventory", "Track inventory", "boolean", { default: true }),
-      f("archived_at", "Archive date (leave blank to unarchive)", "datetime", {
+      f("archived_at", "Archive date", "datetime", {
         required: false,
       }),
     ],
@@ -105,14 +132,14 @@ export const operations = {
       "Define exact selection quantities and real components. Changes never rewrite existing orders.",
     rpc: "admin_save_combo",
     fields: [
-      f("p_id", "ID", "hidden"),
-      f("name", "Name"),
+      f("p_id", "ID", "hidden", { required: false }),
+      f("name", "Name", "text", { placeholder: "e.g. Family combo" }),
       f("slug", "URL slug"),
       f("description", "Description", "textarea", { required: false }),
       f("base_price_cents", "Base price (USD)", "money"),
       f("active", "Active", "boolean", { default: false }),
       f("sort_order", "Display order", "integer", { default: 0 }),
-      f("archived_at", "Archive date (optional)", "datetime", {
+      f("archived_at", "Archive date", "datetime", {
         required: false,
       }),
       f("p_groups", "Selection groups", "groups"),
@@ -168,10 +195,12 @@ export const operations = {
     description: "Keep your supplier details in one place.",
     rpc: "admin_save_supplier",
     fields: [
-      f("p_id", "ID", "hidden"),
-      f("p_name", "Supplier name"),
+      f("p_id", "ID", "hidden", { required: false }),
+      f("p_name", "Supplier name", "text", {
+        placeholder: "e.g. Local supplier",
+      }),
       f("email", "Email", "email", { required: false }),
-      f("phone", "Phone", "text", { required: false }),
+      f("phone", "Phone", "tel", { required: false }),
       f("note", "Notes", "textarea", { required: false }),
       f("p_active", "Active", "boolean", { default: true }),
     ],
@@ -232,7 +261,7 @@ export const operations = {
       amount,
       f("p_declaration", "Declaration ID (Zelle)", "uuid", { required: false }),
       f("p_payer_name", "Verified payer name", "text", { required: false }),
-      f("p_bank_date", "Bank date in California", "date", { required: false }),
+      f("p_bank_date", "Bank date", "date", { required: false }),
       f("p_bank_reference", "Bank reference", "text", { required: false }),
       f(
         "p_acknowledge_duplicates",
@@ -252,14 +281,29 @@ export const operations = {
   refund: {
     title: "Record completed refund",
     description:
-      "This records a refund you already made outside Churru. It does not transfer money.",
+      "Record only a refund already completed outside Churru. Standard cancellation limits apply; an exception requires owner approval and a specific reason. This does not transfer money.",
     rpc: "admin_record_refund",
     confirm: true,
     fields: [
       order,
       amount,
-      reason,
+      {
+        ...reason,
+        options: choose(
+          "customer_request",
+          "business_issue",
+          "overpayment_return",
+          "duplicate_payment",
+          "owner_approved_exception",
+          "manual_review",
+          "other",
+        ),
+      },
       f("p_reference", "Bank reference", "text", { required: false }),
+      f("p_policy_exception", "Owner-approved policy exception", "boolean", {
+        default: false,
+        required: false,
+      }),
     ],
   },
   review: {
@@ -272,6 +316,18 @@ export const operations = {
       order,
       f("p_action", "Resolution", "select", {
         options: choose("accept", "cancel"),
+      }),
+      f("p_cause", "Cancellation cause", "select", {
+        required: false,
+        options: [
+          {
+            value: "customer_request",
+            label: "Customer cancellation / no-show",
+          },
+          { value: "business_issue", label: "Business problem" },
+          { value: "manual_review", label: "Abuse / other manual review" },
+        ],
+        help: "Required only when cancelling the payment review. This determines the refund policy; accepting keeps the order active.",
       }),
       reason,
     ],
@@ -311,12 +367,33 @@ export const operations = {
   cancel: {
     title: "Cancel order",
     description:
-      "Before preparation, recoverable units are released. Prepared components become waste. Declared payments must be resolved in payment review.",
+      "Customer cancellation: 50% refundable before preparation, no standard refund after it starts. Business problems: 100%. Abuse or other cases need manual review. Cancellation never transfers money.",
     rpc: "admin_cancel_order",
     confirm: true,
     fields: [
       order,
-      reason,
+      f("p_cause", "Cancellation cause", "select", {
+        options: [
+          {
+            value: "customer_request",
+            label: "Customer cancellation / no-show",
+          },
+          { value: "business_issue", label: "Business problem" },
+          { value: "manual_review", label: "Abuse / other manual review" },
+        ],
+      }),
+      {
+        ...reason,
+        options: choose(
+          "customer_changed_mind",
+          "customer_unavailable",
+          "stock_unavailable",
+          "equipment_failure",
+          "service_issue",
+          "suspected_abuse",
+          "other",
+        ),
+      },
       f("p_no_show", "Mark as not collected", "boolean", { default: false }),
     ],
   },
@@ -395,7 +472,9 @@ export const operations = {
       "Open only after the menu, tax, hours, costs, stock and payment details are ready.",
     rpc: "admin_configure_business",
     fields: [
-      f("name", "Business name"),
+      f("name", "Business name", "text", {
+        placeholder: "e.g. Your business name",
+      }),
       f("operating_mode", "Operation", "select", {
         options: choose("open", "paused", "closed", "sold_out"),
       }),
@@ -478,7 +557,10 @@ export const operations = {
     fields: [
       f("headline", "Homepage headline", "text", { required: false }),
       f("description", "Homepage description", "textarea", { required: false }),
-      f("logo_url", "Logo URL", "url", { required: false }),
+      f("logo_url", "Logo", "image", {
+        required: false,
+        image: { bucket: "brand-images", fit: "contain" },
+      }),
       f("contact", "Public contact", "text", { required: false }),
       f("instagram_url", "Instagram URL", "url", { required: false }),
       f("allergen_notice", "Allergen notice", "textarea", { required: false }),
@@ -509,7 +591,7 @@ export const operations = {
   hours: {
     title: "Business hours",
     description:
-      "Use California time. Overnight service must be split across days. Date exceptions override weekly hours.",
+      "Publish expected hours in California time. Date exceptions override weekly hours. Opening and closing are manual, not controlled by the clock.",
     rpc: "admin_set_hours",
     fields: [
       f("p_hours", "Weekly hours", "hours"),

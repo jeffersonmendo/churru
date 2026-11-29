@@ -18,6 +18,7 @@ import {
   Search01Icon,
   Download01Icon,
   Sorting05Icon,
+  PackageIcon,
 } from "@hugeicons/core-free-icons";
 import {
   Table,
@@ -60,7 +61,8 @@ const features = tableFeatures({
 export type Column = {
   key: string;
   label: string;
-  kind?: "money" | "date" | "status" | "boolean" | "order" | "customer";
+  kind?:
+    "money" | "date" | "status" | "boolean" | "order" | "customer" | "product";
 };
 export function StatusBadge({ value }: { value: unknown }) {
   return (
@@ -125,6 +127,33 @@ export function DataTable({
           row: import("@tanstack/react-table").Row<typeof features, Row>;
         }) => {
           const value = row.original[c.key];
+          if (c.kind === "product")
+            return (
+              <div className="flex items-center gap-3">
+                {row.original.image_url ? (
+                  // Product images can include existing external URLs.
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={text(row.original.image_url)}
+                    alt=""
+                    loading="lazy"
+                    width={40}
+                    height={40}
+                    className="size-10 shrink-0 rounded-md object-cover"
+                  />
+                ) : (
+                  <div
+                    className="flex size-10 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
+                    aria-hidden="true"
+                  >
+                    <HugeiconsIcon icon={PackageIcon} size={16} />
+                  </div>
+                )}
+                <span className="max-w-72 truncate" title={text(value)}>
+                  {text(value)}
+                </span>
+              </div>
+            );
           if (c.kind === "money") return money(value);
           if (c.kind === "date") return dateTime(value);
           if (c.kind === "status") return <StatusBadge value={value} />;

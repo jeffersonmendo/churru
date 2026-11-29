@@ -19,11 +19,15 @@ El Combo Churru cuesta $15 e incluye dos churros seleccionables de forma indepen
 | Churros | Queso, jamón con queso, bocadillo con queso |
 | Bebidas regulares | Coca-Cola, Sprite, Fanta naranja |
 | Bebida especial | Maltín Polar, suplemento de $3 (combo de $18) |
-| Salsas | Dos por combo; sabores pendientes de definir |
+| Salsas | Dos por combo; guasacaca, salsa rosada y salsa de maíz |
 | Pagos | Zelle y efectivo |
 | Entrega | Recogida en vehículo |
 
-La oferta es administrable: los productos, precios, suplementos y composición de los combos pueden cambiar. Los importes definitivos deberán contemplar los impuestos aplicables y mostrarse antes de confirmar la compra.
+La oferta es administrable: los productos, precios, suplementos y composición de los combos pueden cambiar. El propietario indicó precios finales de $15 por combo y $18 con Maltín Polar, sin recargos de impuesto al finalizar. La configuración solicitada es un impuesto del 20% incluido en esos precios; es un valor proporcionado por el propietario, pendiente de validación fiscal antes del lanzamiento, no una tasa legal verificada.
+
+La recogida indicada es en 836 King Dr, Daly City, CA 94015. Se aceptan Zelle y efectivo; los datos de cobro proporcionados están en la migración inicial de configuración, no son credenciales de acceso.
+
+Los empaques identificados son servilletas de papel marrón, bolsas kraft con asas, recipientes de salsa de 2 oz con tapa y fundas aislantes de aluminio. Los precios de los paquetes compartidos sirven como referencia de costo, no como confirmación de compra ni de existencias. Por combo se usa una funda térmica, una bolsa kraft y dos recipientes con salsa, además de servilletas cuya cantidad falta confirmar. Quedan por confirmar existencias iniciales, costos de alimentos e ingredientes/alérgenos. Los días de operación son lunes, miércoles, jueves, viernes, sábado y domingo, con horarios publicados de 7:00 a 10:00 y de 15:00 a 18:00 en la zona horaria de California (America/Los_Angeles); el martes no tiene horario. La mañana puede extenderse manualmente hasta las 12:00; la apertura y el cierre los decide el propietario, no el reloj.
 
 ## 3. Página web pública
 
@@ -242,7 +246,7 @@ Permite registrar proveedores, compras, cantidades, costos y comprobantes. Facil
 
 ### 9.14 Configuración del negocio y horarios
 
-Control manual de abierto, pausado, cerrado y agotado. Horarios por día, fechas especiales, vacaciones, cierre automático por agotamiento y reglas de reapertura. Cerrar la recepción no cancela pedidos existentes. Si no hay métodos de pago o combos válidos, no se aceptan nuevas compras.
+Control manual de abierto, pausado, cerrado y agotado. Los horarios publicados por día y las fechas especiales son informativos: no abren ni cierran automáticamente las ventas. El sistema conserva la protección contra ventas sin inventario y las reglas de reapertura. Cerrar la recepción no cancela pedidos existentes. Si no hay métodos de pago o combos válidos, no se aceptan nuevas compras.
 
 ### 9.15 Configuración de pagos
 
@@ -314,3 +318,17 @@ Los informes avanzados, recomendaciones de producción, proveedores, permisos de
 Churru debe permitir que el cliente encuentre información, ordene, pague y siga su comida sin esperar respuestas manuales. El propietario conserva el control de productos, inventario, pagos, cocina, entrega y finanzas desde un único lugar. La automatización apoya la calidad del producto y la atención, no las sustituye.
 
 Este documento describe el comportamiento previsto del producto. No afirma que las funcionalidades estén implementadas ni que las cifras de producción o rentabilidad estén validadas.
+
+## Política de cancelación confirmada por el propietario
+
+Si la cancelación es por solicitud del cliente, corresponde una devolución estándar
+del 50% de lo efectivamente pagado antes de iniciar la preparación y del 0% una vez
+iniciada. Si el negocio cancela por un problema propio, corresponde la devolución
+completa, incluso si la preparación ya empezó. Los pagos recibidos en exceso no se
+retienen como penalización. Las excepciones requieren decisión explícita del
+propietario y motivo registrado. Los casos de posible abuso se revisan manualmente,
+sin aplicar una retención automática ni publicar las notas internas.
+
+Cancelar no transfiere dinero ni equivale a devolverlo: las devoluciones se realizan
+fuera de Churru y después se registran. La implementación técnica de esta política
+no constituye una validación de su cumplimiento legal.

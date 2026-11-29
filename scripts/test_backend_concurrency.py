@@ -66,12 +66,13 @@ def run():
         for migration in sorted((ROOT / "supabase/migrations").glob("*.sql")):
             # pg_cron runs only in its configured database (postgres), where the
             # normal migration suite tests it. This database tests row locks.
-            if migration.name.endswith("_scheduler.sql"):
+            # Storage is verified in the full-stack suite, not this domain-only DB.
+            if migration.name.endswith(("_scheduler.sql", "_product_images.sql", "_brand_images.sql")):
                 continue
             sql(migration.read_text())
-        sql((ROOT / "supabase/seed.sql").read_text())
+        sql((ROOT / "supabase/tests/fixtures/catalog.inc").read_text())
         sql("""
-          update churru_private.business_settings set launch_ready=true,tax_rate_bps=0,operating_mode='open',max_wait_minutes=480;
+          update churru_private.business_settings set launch_ready=true,tax_rate_bps=0,tax_inclusive=false,operating_mode='open',max_wait_minutes=480;
           insert into churru_private.business_hours(weekday,opens_at,closes_at) select d,'00:00','23:59:59.999999' from generate_series(0,6) d;
           update churru_private.combos set active=true;
           update churru_private.payment_methods set enabled=true where code='cash';
@@ -109,6 +110,38 @@ def run():
         assert stock_snapshot()["orders"] == 1, stock_snapshot()
         assert stock_snapshot()["movements"] == 3, stock_snapshot()
         print("PASS: concurrent retries with one idempotency key return one order without double reservation")
+        order_id = payloads[0]["order_id"]
+        owner = "e0000000-0000-0000-0000-000000000001"
+        sql(f"""begin;
+          insert into auth.users(id) values('{owner}');
+          insert into churru_private.admin_members(user_id,role) values('{owner}','owner');
+          set local role service_role;
+          set local request.jwt.claims='{{"role":"service_role"}}';
+          select api.bot_confirm_cash('refund-race-confirm','+15550000001','{order_id}');
+          set local role authenticated;
+          set local request.jwt.claims='{{"role":"authenticated","sub":"{owner}"}}';
+          select api.admin_record_payment('refund-race-receipt','{order_id}',1500);
+          select api.admin_cancel_order('refund-race-cancel','{order_id}','Customer request',false,'customer_request');
+          commit;
+        """)
+
+        def refund(key):
+            return sql(f"""begin; set local role authenticated;
+              set local request.jwt.claims='{{"role":"authenticated","sub":"{owner}"}}';
+              select api.admin_record_refund('{key}','{order_id}',750);
+              select pg_sleep(0.4); commit;
+            """, check=False)
+
+        keys = ["refund-race-first", "refund-race-second"]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(refund, keys))
+        assert sum(result.returncode == 0 for result in results) == 1, [r.stderr for r in results]
+        assert any("Refund exceeds cancellation policy" in r.stderr for r in results), [r.stderr for r in results]
+        assert sql("select count(*) || ':' || sum(amount_cents) from churru_private.refunds;").stdout.strip() == "1:750"
+        successful_key = keys[next(i for i, result in enumerate(results) if result.returncode == 0)]
+        assert refund(successful_key).returncode == 0
+        assert sql("select count(*) from churru_private.refunds;").stdout.strip() == "1"
+        print("PASS: concurrent refund requests cannot exceed the 50% policy cap and a retry never duplicates the refund")
     finally:
         if created:
             sql(f'drop database "{DATABASE}" with (force);', "postgres")

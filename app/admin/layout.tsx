@@ -5,6 +5,7 @@ import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { AdminShell } from "@/components/admin/shell";
 import { AdminProviders } from "@/components/admin/providers";
 import { Skeleton } from "@/components/ui/skeleton";
+import { record, text } from "@/lib/admin/format";
 async function ProtectedLayout({ children }: { children: React.ReactNode }) {
   await connection();
   if (!isSupabaseConfigured())
@@ -14,10 +15,14 @@ async function ProtectedLayout({ children }: { children: React.ReactNode }) {
         .env.local.
       </main>
     );
-  const { user, role } = await requireStaff();
+  const { user, role, client } = await requireStaff();
+  const menu = await client.rpc("get_menu");
+  const businessStatus = menu.error
+    ? null
+    : text(record(record(menu.data).business).status, "") || null;
   return (
     <AdminProviders>
-      <AdminShell email={user.email} role={role}>
+      <AdminShell email={user.email} role={role} businessStatus={businessStatus}>
         {children}
       </AdminShell>
     </AdminProviders>

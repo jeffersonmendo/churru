@@ -12,14 +12,14 @@ import {
 } from "@/lib/admin/format";
 import {
   PageHeading,
-  Panel,
+  TablePanel,
   Metric,
   ServerFilters,
   ServerPagination,
 } from "./shared";
 import { DataTable, type Column } from "./data-table";
 import { OperationDialog } from "./operation-dialog";
-import { ReportChart } from "./report-chart";
+import { ReportChartCard } from "./report-chart";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 export function BusinessView({ data }: { data: AdminData }) {
@@ -33,7 +33,7 @@ export function BusinessView({ data }: { data: AdminData }) {
             description="Recognized by WhatsApp number. No customer accounts or promotional campaigns."
           />
           <ServerFilters search={data.search} />
-          <Panel title="Customers">
+          <TablePanel title="Customers">
             <DataTable
               data={data.records}
               columns={[
@@ -49,7 +49,7 @@ export function BusinessView({ data }: { data: AdminData }) {
                 { key: "created_at", label: "First seen", kind: "date" },
               ]}
             />
-          </Panel>
+          </TablePanel>
           <ServerPagination
             page={data.page}
             count={data.records.length}
@@ -83,7 +83,7 @@ export function BusinessView({ data }: { data: AdminData }) {
               { value: "suppliers", label: "Suppliers" },
             ]}
           />
-          <Panel title="Purchasing records">
+          <TablePanel title="Purchasing records">
             <DataTable
               data={data.records.map((p) => ({
                 ...p,
@@ -135,8 +135,8 @@ export function BusinessView({ data }: { data: AdminData }) {
                 ) : null
               }
             />
-          </Panel>
-          <Panel
+          </TablePanel>
+          <TablePanel
             title="Loaded purchase lines"
             description="Each line retains its original cost and quantity."
           >
@@ -154,7 +154,7 @@ export function BusinessView({ data }: { data: AdminData }) {
                 { key: "unit_cost_cents", label: "Unit cost", kind: "money" },
               ]}
             />
-          </Panel>
+          </TablePanel>
           <ServerPagination
             page={data.page}
             count={data.records.length}
@@ -177,7 +177,7 @@ export function BusinessView({ data }: { data: AdminData }) {
               provider before retrying.
             </AlertDescription>
           </Alert>
-          <Panel title="Notification delivery">
+          <TablePanel title="Notification delivery">
             <DataTable
               data={data.records}
               columns={[
@@ -209,7 +209,7 @@ export function BusinessView({ data }: { data: AdminData }) {
                 </>
               )}
             />
-          </Panel>
+          </TablePanel>
           <ServerPagination
             page={data.page}
             count={data.records.length}
@@ -224,7 +224,7 @@ export function BusinessView({ data }: { data: AdminData }) {
             title="A clear trail of every change."
             description="Sensitive changes keep their date, actor, and reason. This history is read-only."
           />
-          <Panel title="Activity log">
+          <TablePanel title="Activity log">
             <DataTable
               data={data.records.map((a) => ({
                 ...a,
@@ -240,7 +240,7 @@ export function BusinessView({ data }: { data: AdminData }) {
                 { key: "reason", label: "Reason" },
               ]}
             />
-          </Panel>
+          </TablePanel>
           <ServerPagination
             page={data.page}
             count={data.records.length}
@@ -345,18 +345,17 @@ function Reports({ data }: { data: AdminData }) {
         />
       </div>
       <div className="grid gap-5 xl:grid-cols-2">
-        <Panel
+        <ReportChartCard
           title="Order volume by hour"
           description="California local time. Volume is not guaranteed future demand."
-        >
-          <ReportChart data={r.hourly_demand} />
-        </Panel>
-        <Panel
+          data={r.hourly_demand}
+        />
+        <ReportChartCard
           title="Sales by channel"
           description="Delivered order revenue, excluding taxes."
-        >
-          <ReportChart data={r.sales_by_channel} kind="channel" />
-        </Panel>
+          data={r.sales_by_channel}
+          kind="channel"
+        />
       </div>
       {financial ? (
         <>
@@ -368,7 +367,7 @@ function Reports({ data }: { data: AdminData }) {
               expenses. Taxes collected are not your revenue.
             </AlertDescription>
           </Alert>
-          <Panel
+          <TablePanel
             title="Financial summary"
             description="CSV export includes the selected report period."
           >
@@ -380,8 +379,8 @@ function Reports({ data }: { data: AdminData }) {
               ]}
               exportName={`churru-finances-${data.from}-${data.until}`}
             />
-          </Panel>
-          <Panel
+          </TablePanel>
+          <TablePanel
             title="Operating expense history"
             description="This paginated history is separate from the selected report period."
           >
@@ -395,7 +394,7 @@ function Reports({ data }: { data: AdminData }) {
                 { key: "receipt_path", label: "Receipt reference" },
               ]}
             />
-          </Panel>
+          </TablePanel>
           <ServerPagination
             page={data.page}
             count={data.records.length}
@@ -404,7 +403,7 @@ function Reports({ data }: { data: AdminData }) {
         </>
       ) : (
         <>
-          <Panel
+          <TablePanel
             title="Product performance"
             description="Actual units sold and historical component costs. Combo revenue is not arbitrarily allocated to individual products."
           >
@@ -417,9 +416,9 @@ function Reports({ data }: { data: AdminData }) {
               ]}
               exportName={`churru-products-${data.from}-${data.until}`}
             />
-          </Panel>
+          </TablePanel>
           <div className="grid gap-5 xl:grid-cols-2">
-            <Panel
+            <TablePanel
               title="Purchase funnel"
               description="Unavailable demand is an observable signal, not a guaranteed lost sale."
             >
@@ -431,8 +430,8 @@ function Reports({ data }: { data: AdminData }) {
                 ]}
                 filter={false}
               />
-            </Panel>
-            <Panel
+            </TablePanel>
+            <TablePanel
               title="Service timing"
               description="Averages across completed orders in this date range."
             >
@@ -450,7 +449,7 @@ function Reports({ data }: { data: AdminData }) {
                 ]}
                 filter={false}
               />
-            </Panel>
+            </TablePanel>
           </div>
         </>
       )}

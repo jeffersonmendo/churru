@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useState, useEffect, useId, useRef } from "react";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
   Field,
@@ -8,6 +8,7 @@ import {
   FieldSet,
   FieldLegend,
   FieldDescription,
+  FieldError,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -76,7 +77,13 @@ function ProductOptions({
   group,
   products,
   onChange,
+  name,
+  errors,
+  validationAttempt,
 }: {
+  name: string;
+  errors: Record<string, string>;
+  validationAttempt: number;
   group: Row;
   products: Row[];
   onChange: (options: Row[]) => void;
@@ -86,6 +93,22 @@ function ProductOptions({
   const [page, setPage] = useState(0);
   const [editing, setEditing] = useState("");
   const selected = rows(group.options);
+  const id = useId();
+  const revealedAttempt = useRef(0);
+  useEffect(() => {
+    if (!validationAttempt || revealedAttempt.current === validationAttempt)
+      return;
+    revealedAttempt.current = validationAttempt;
+    const path = Object.keys(errors).find(
+      (key) => key.startsWith(`${name}.`) && key.endsWith(".supplement_cents"),
+    );
+    if (path) {
+      const option =
+        selected[Number(path.slice(name.length + 1).split(".")[0])];
+      if (option) setEditing(text(option.product_id));
+    }
+  }, [errors, name, validationAttempt, group.options]);
+  const optionError = errors[name];
   const filtered = products.filter((p) =>
     `${text(p.name)} ${text(p.sku, "")}`
       .toLowerCase()
@@ -112,6 +135,10 @@ function ProductOptions({
               kind: "money",
               required: false,
             }}
+            name={`${name}.${selected.indexOf(edited)}.supplement_cents`}
+            error={
+              errors[`${name}.${selected.indexOf(edited)}.supplement_cents`]
+            }
             value={
               edited.supplement_cents == null
                 ? ""
@@ -140,14 +167,20 @@ function ProductOptions({
       </FieldSet>
     );
   return (
-    <FieldSet>
-      <FieldLegend variant="label" className="sr-only">
+    <FieldSet
+      data-field-path={name}
+      aria-invalid={!!optionError}
+      aria-describedby={`${id}-help${optionError ? ` ${id}-error` : ""}`}
+      tabIndex={-1}
+    >
+      <FieldLegend variant="label">
         Allowed products for {text(group.name)}
       </FieldLegend>
-      <FieldDescription>
+      <FieldDescription id={`${id}-help`}>
         {selected.length} selected. A blank supplement uses the product's
         configured supplement.
       </FieldDescription>
+      {optionError && <FieldError id={`${id}-error`}>{optionError}</FieldError>}
       <FieldGroup className="gap-4">
         <Field>
           <FieldLabel htmlFor={`search-${text(group.id)}`}>
@@ -242,7 +275,17 @@ export function CompositeFields({
   products,
   operation,
   components = [],
+  name,
+  label,
+  description,
+  errors,
+  validationAttempt,
 }: {
+  name: string;
+  label: string;
+  description?: string;
+  errors: Record<string, string>;
+  validationAttempt: number;
   kind: FieldKind;
   value: unknown;
   onChange: (v: unknown) => void;
@@ -251,10 +294,42 @@ export function CompositeFields({
   components?: Row[];
 }) {
   const items = rows(value);
+  const feedbackId = useId();
+  const feedback = errors[name];
+  const fieldName = (key: string) => `${name}.${current}.${key}`;
+  const fieldError = (key: string) => errors[fieldName(key)];
   const [index, setIndex] = useState(0);
   const [tab, setTab] = useState("details");
   const current = Math.min(index, Math.max(0, items.length - 1));
   const item = items[current];
+  const revealedAttempt = useRef(0);
+  useEffect(() => {
+    if (!validationAttempt || revealedAttempt.current === validationAttempt)
+      return;
+    revealedAttempt.current = validationAttempt;
+    const path = Object.keys(errors).find((key) => key.startsWith(`${name}.`));
+    if (!path) return;
+    const parts = path.slice(name.length + 1).split(".");
+    setIndex(Number(parts[0]));
+    setTab(parts[1] === "options" ? "products" : "details");
+  }, [errors, name, validationAttempt]);
+  const fieldSetProps = {
+    "data-field-path": name,
+    "aria-invalid": !!feedback,
+    "aria-describedby": `${feedbackId}-help${feedback ? ` ${feedbackId}-error` : ""}`,
+    tabIndex: -1,
+    className: "@md/field-group:col-span-2",
+  };
+  const introduction = (
+    <>
+      <FieldDescription id={`${feedbackId}-help`}>
+        {description}
+      </FieldDescription>
+      {feedback && (
+        <FieldError id={`${feedbackId}-error`}>{feedback}</FieldError>
+      )}
+    </>
+  );
   const update = (patch: Row) =>
     onChange(
       items.map((row, i) => (i === current ? { ...row, ...patch } : row)),
@@ -282,11 +357,9 @@ export function CompositeFields({
       : products.map((p) => ({ value: text(p.id), label: text(p.name) }));
   if (kind === "groups")
     return (
-      <FieldSet>
-        <FieldLegend className="sr-only">Selection groups</FieldLegend>
-        {tab === "details" && (
-          <FieldDescription>All groups are saved together.</FieldDescription>
-        )}
+      <FieldSet {...fieldSetProps}>
+        <FieldLegend className="sr-only">{label}</FieldLegend>
+        {introduction}
         <FieldGroup className="gap-4">
           {tab === "details" && (
             <RecordNavigator
@@ -313,8 +386,11 @@ export function CompositeFields({
                       spec={{
                         key: "name",
                         label: "Group name",
+                        placeholder: "e.g. Choose your drinks",
                         required: true,
                       }}
+                      name={fieldName("name")}
+                      error={fieldError("name")}
                       value={item.name}
                       onChange={(v) => update({ name: String(v) })}
                     />
@@ -323,8 +399,12 @@ export function CompositeFields({
                         key: "quantity",
                         label: "Required quantity",
                         kind: "integer",
+                        min: 1,
+                        max: 100,
                         required: true,
                       }}
+                      name={fieldName("quantity")}
+                      error={fieldError("quantity")}
                       value={item.quantity}
                       onChange={(v) => update({ quantity: Number(v) })}
                     />
@@ -339,6 +419,8 @@ export function CompositeFields({
                           { value: "fixed", label: "Fixed component" },
                         ],
                       }}
+                      name={fieldName("selection_mode")}
+                      error={fieldError("selection_mode")}
                       value={item.selection_mode}
                       onChange={(v) => update({ selection_mode: String(v) })}
                     />
@@ -348,6 +430,8 @@ export function CompositeFields({
                         label: "Allow repeats",
                         kind: "boolean",
                       }}
+                      name={fieldName("allow_repeats")}
+                      error={fieldError("allow_repeats")}
                       value={item.allow_repeats}
                       onChange={(v) => update({ allow_repeats: Boolean(v) })}
                     />
@@ -362,8 +446,11 @@ export function CompositeFields({
                 </TabsContent>
                 <TabsContent value="products">
                   <ProductOptions
-                    key={text(item.id)}
+                    key={current}
                     group={item}
+                    name={fieldName("options")}
+                    errors={errors}
+                    validationAttempt={validationAttempt}
                     products={products}
                     onChange={(options) => update({ options })}
                   />
@@ -389,7 +476,6 @@ export function CompositeFields({
             variant="outline"
             onClick={() =>
               add({
-                id: crypto.randomUUID(),
                 name: "",
                 quantity: 1,
                 selection_mode: "customer",
@@ -415,10 +501,11 @@ export function CompositeFields({
       "Saturday",
     ];
     return (
-      <FieldSet>
+      <FieldSet {...fieldSetProps}>
         <FieldLegend className="sr-only">
           {kind === "hours" ? "Weekly opening windows" : "Date exceptions"}
         </FieldLegend>
+        {introduction}
         <FieldGroup className="gap-4">
           <RecordNavigator
             noun="Window"
@@ -437,11 +524,14 @@ export function CompositeFields({
                     key: "weekday",
                     label: "Day",
                     kind: "select",
+                    required: true,
                     options: weekdays.map((label, i) => ({
                       label,
                       value: String(i),
                     })),
                   }}
+                  name={fieldName("weekday")}
+                  error={fieldError("weekday")}
                   value={String(number(item.weekday))}
                   onChange={(v) => update({ weekday: Number(v) })}
                 />
@@ -454,6 +544,8 @@ export function CompositeFields({
                       kind: "date",
                       required: true,
                     }}
+                    name={fieldName("local_date")}
+                    error={fieldError("local_date")}
                     value={item.local_date}
                     onChange={(v) => update({ local_date: String(v) })}
                   />
@@ -463,6 +555,8 @@ export function CompositeFields({
                       label: "Closed all day",
                       kind: "boolean",
                     }}
+                    name={fieldName("closed")}
+                    error={fieldError("closed")}
                     value={item.closed}
                     onChange={(v) => update({ closed: Boolean(v) })}
                   />
@@ -477,6 +571,8 @@ export function CompositeFields({
                       kind: "time",
                       required: true,
                     }}
+                    name={fieldName("opens_at")}
+                    error={fieldError("opens_at")}
                     value={item.opens_at}
                     onChange={(v) => update({ opens_at: String(v) })}
                   />
@@ -487,6 +583,8 @@ export function CompositeFields({
                       kind: "time",
                       required: true,
                     }}
+                    name={fieldName("closes_at")}
+                    error={fieldError("closes_at")}
                     value={item.closes_at}
                     onChange={(v) => update({ closes_at: String(v) })}
                   />
@@ -494,7 +592,19 @@ export function CompositeFields({
               )}
               {kind === "exceptions" && (
                 <FormField
-                  spec={{ key: "reason", label: "Reason", required: true }}
+                  spec={{
+                    key: "reason",
+                    label: "Reason",
+                    kind: "reason",
+                    options: [
+                      "Holiday",
+                      "Maintenance",
+                      "Private event",
+                      "Special hours",
+                    ].map((label) => ({ value: label, label })),
+                  }}
+                  name={fieldName("reason")}
+                  error={fieldError("reason")}
                   value={item.reason}
                   onChange={(v) => update({ reason: String(v) })}
                 />
@@ -530,7 +640,7 @@ export function CompositeFields({
   const batch = operation === "batch";
   const key = batch ? "component_id" : "product_id";
   return (
-    <FieldSet>
+    <FieldSet {...fieldSetProps}>
       <FieldLegend className="sr-only">
         {batch
           ? "Churro components"
@@ -538,6 +648,7 @@ export function CompositeFields({
             ? "Required consumables"
             : "Purchase lines"}
       </FieldLegend>
+      {introduction}
       <FieldGroup className="gap-4">
         <RecordNavigator
           noun="Line"
@@ -558,6 +669,8 @@ export function CompositeFields({
                 required: true,
               }}
               options={options}
+              name={fieldName(key)}
+              error={fieldError(key)}
               value={item[key]}
               onChange={(v) => update({ [key]: String(v) })}
             />
@@ -566,8 +679,12 @@ export function CompositeFields({
                 key: "quantity",
                 label: "Quantity",
                 kind: "integer",
+                min: 1,
+                max: kind === "purchase-items" && !batch ? 100000 : 100,
                 required: true,
               }}
+              name={fieldName("quantity")}
+              error={fieldError("quantity")}
               value={item.quantity}
               onChange={(v) => update({ quantity: Number(v) })}
             />
@@ -579,6 +696,8 @@ export function CompositeFields({
                   kind: "money",
                   required: true,
                 }}
+                name={fieldName("unit_cost_cents")}
+                error={fieldError("unit_cost_cents")}
                 value={item.unit_cost_cents}
                 onChange={(v) => update({ unit_cost_cents: String(v) })}
               />

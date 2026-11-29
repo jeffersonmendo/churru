@@ -11,6 +11,7 @@ import {
   validateOperation,
   rpcArguments,
   manualItemsSchema,
+  operationFeedback,
 } from "@/lib/admin/validation";
 import type { Json } from "@/lib/database.types";
 export type CommandResult = {
@@ -33,14 +34,14 @@ export async function executeOperation(
   if (!z.string().min(8).max(200).safeParse(key).success)
     return { ok: false, error: "Invalid request key." };
   const parsed = validateOperation(name, input);
-  if (!parsed.success)
+  if (!parsed.success) {
+    const feedback = operationFeedback(name, parsed.error.issues);
     return {
       ok: false,
-      error: "Check the highlighted fields.",
-      errors: Object.fromEntries(
-        parsed.error.issues.map((i) => [String(i.path[0]), i.message]),
-      ),
+      error: feedback.workflow[0],
+      errors: Object.keys(feedback.fields).length ? feedback.fields : undefined,
     };
+  }
   // A closed operation registry and strict Zod schemas are the runtime boundary.
   // The generated RPC types cannot express nullable function args or this
   // discriminated registry; the only assertion stays here after validation.

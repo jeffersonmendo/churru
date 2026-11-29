@@ -15,6 +15,7 @@ import {
 import {
   PageHeading,
   Panel,
+  TablePanel,
   Metric,
   ServerFilters,
   ServerPagination,
@@ -67,7 +68,7 @@ export function OperationsView({ data }: { data: AdminData }) {
             search={data.search}
             status
           />
-          <Panel
+          <TablePanel
             title="Order history"
             description="Payment, kitchen, and arrival are tracked independently."
           >
@@ -76,7 +77,7 @@ export function OperationsView({ data }: { data: AdminData }) {
               columns={orderColumns}
               empty="No orders in this period"
             />
-          </Panel>
+          </TablePanel>
           <ServerPagination
             page={data.page}
             count={data.records.length}
@@ -118,7 +119,7 @@ export function OperationsView({ data }: { data: AdminData }) {
               currency={false}
             />
           </div>
-          <Panel
+          <TablePanel
             title="Stock balances"
             description="Adjustments cannot remove units held by an order."
           >
@@ -141,8 +142,8 @@ export function OperationsView({ data }: { data: AdminData }) {
                 />
               )}
             />
-          </Panel>
-          <Panel
+          </TablePanel>
+          <TablePanel
             title="Active stock holds"
             description="Declared payments must be resolved before their inventory is released."
           >
@@ -168,8 +169,8 @@ export function OperationsView({ data }: { data: AdminData }) {
                 />
               )}
             />
-          </Panel>
-          <Panel title="Recent inventory movements">
+          </TablePanel>
+          <TablePanel title="Recent inventory movements">
             <DataTable
               data={rows(data.extra.movements).map((m) => ({
                 ...m,
@@ -185,7 +186,7 @@ export function OperationsView({ data }: { data: AdminData }) {
                 { key: "created_at", label: "Recorded", kind: "date" },
               ]}
             />
-          </Panel>
+          </TablePanel>
         </>
       );
     case "production":
@@ -205,7 +206,7 @@ export function OperationsView({ data }: { data: AdminData }) {
               </>
             }
           />
-          <Panel title="Production plans">
+          <TablePanel title="Production plans">
             <DataTable
               data={data.records.map((p) => ({
                 ...p,
@@ -231,8 +232,8 @@ export function OperationsView({ data }: { data: AdminData }) {
                 />
               )}
             />
-          </Panel>
-          <Panel
+          </TablePanel>
+          <TablePanel
             title="Actual production"
             description="Historical quantities and costs are preserved."
           >
@@ -249,7 +250,7 @@ export function OperationsView({ data }: { data: AdminData }) {
                 { key: "produced_at", label: "Recorded", kind: "date" },
               ]}
             />
-          </Panel>
+          </TablePanel>
           <ServerPagination
             page={data.page}
             count={data.records.length}
@@ -266,7 +267,7 @@ export function OperationsView({ data }: { data: AdminData }) {
             title="A smooth handoff."
             description="Ready orders, arriving customers, and exact balances to collect."
           />
-          <Panel title="Pickup queue">
+          <TablePanel title="Pickup queue">
             <DataTable
               data={data.records}
               columns={[
@@ -304,7 +305,7 @@ export function OperationsView({ data }: { data: AdminData }) {
                 </>
               )}
             />
-          </Panel>
+          </TablePanel>
         </>
       );
     case "payments":
@@ -510,7 +511,7 @@ function Payments({ data }: { data: AdminData }) {
           { value: "refunds", label: "Recorded refunds" },
         ]}
       />
-      <Panel title="Payment activity">
+      <TablePanel title="Payment activity">
         <DataTable
           data={data.records}
           columns={columns}
@@ -547,7 +548,7 @@ function Payments({ data }: { data: AdminData }) {
             </>
           )}
         />
-      </Panel>
+      </TablePanel>
       <ServerPagination
         page={data.page}
         count={data.records.length}

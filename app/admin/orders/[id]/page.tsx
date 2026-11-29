@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 async function Content({ params }: { params: Promise<{ id: string }> }) {
   const { client } = await requireSection("orders");
   const { id } = await params;
-  if (!z.uuid().safeParse(id).success) notFound();
+  if (!z.guid().safeParse(id).success) notFound();
   const { data, error } = await client.rpc("admin_get_order", { p_order: id });
   if (error) {
     if (error.code === "P0002") notFound();

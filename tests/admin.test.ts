@@ -1,5 +1,25 @@
+import {
+  phoneCountries,
+  phoneParts,
+  internationalPhone,
+} from "../lib/admin/phone";
+import { fieldPlaceholder } from "../lib/admin/field-help";
+import {
+  fieldInputAttributes,
+  acceptsNumericInput,
+  calendarInputValue,
+} from "../lib/admin/field-input";
+import { parseDate, parseDateTime } from "@internationalized/date";
+import { ReportChartCard } from "../components/admin/report-chart";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { Metric, Panel, TablePanel } from "../components/admin/shared";
+import { CustomerDetail } from "../components/admin/customer-detail";
+import { DataTable } from "../components/admin/data-table";
+import { ImageUpload } from "../components/admin/image-upload";
+import { IMAGE_MAX_SIZE, imageError, imagePath } from "../lib/admin/images";
 import {
   parseMoney,
   csvCell,
@@ -14,11 +34,328 @@ import {
   validateOperation,
   rpcArguments,
   manualItemsSchema,
+  operationErrors,
+  operationFeedback,
 } from "../lib/admin/validation";
 import { canAccess, homeFor } from "../lib/admin/navigation";
-import { formSteps, usesSheet, visibleFields } from "../lib/admin/form-steps";
+import {
+  usesSheet,
+  visibleFields,
+  operationPrerequisite,
+} from "../lib/admin/form-layout";
 import { operations, type Operation } from "../lib/admin/operations";
 const uuid = "a0000000-0000-4000-8000-000000000001";
+test("cancellation requires an explicit cause and manual review requires a specific reason", () => {
+  const base = { p_order: uuid, p_no_show: false, p_reason: "" };
+  assert.equal(validateOperation("cancel", base).success, false);
+  for (const p_cause of ["customer_request", "business_issue"])
+    assert.equal(
+      validateOperation("cancel", { ...base, p_cause }).success,
+      true,
+    );
+  assert.equal(
+    validateOperation("cancel", { ...base, p_cause: "manual_review" }).success,
+    false,
+  );
+  assert.equal(
+    validateOperation("cancel", {
+      ...base,
+      p_cause: "manual_review",
+      p_reason: "Repeated abusive requests require review",
+    }).success,
+    true,
+  );
+  assert.equal(
+    validateOperation("cancel", { ...base, p_cause: "invented" }).success,
+    false,
+  );
+});
+test("refund exceptions require explanation without weakening money validation", () => {
+  const base = { p_order: uuid, p_amount_cents: "7.50", p_reason: "" };
+  assert.equal(validateOperation("refund", base).success, true);
+  assert.equal(
+    validateOperation("refund", { ...base, p_policy_exception: true }).success,
+    false,
+  );
+  const parsed = validateOperation("refund", {
+    ...base,
+    p_policy_exception: true,
+    p_reason: "Owner approved an exceptional full refund",
+  });
+  assert.equal(parsed.success, true);
+  if (parsed.success) {
+    const args = rpcArguments("refund", parsed.data, "refund-exception-key");
+    assert.equal(args.p_policy_exception, true);
+    assert.equal(args.p_amount_cents, 750);
+  }
+  assert.equal(
+    validateOperation("refund", { ...base, p_amount_cents: "0" }).success,
+    false,
+  );
+});
+test("payment review needs a cancellation cause only when cancelling", () => {
+  const base = { p_order: uuid, p_reason: "Verified transfer" };
+  assert.equal(
+    validateOperation("review", { ...base, p_action: "accept" }).success,
+    true,
+  );
+  assert.equal(
+    validateOperation("review", { ...base, p_action: "cancel" }).success,
+    false,
+  );
+  const parsed = validateOperation("review", {
+    ...base,
+    p_action: "cancel",
+    p_cause: "business_issue",
+  });
+  assert.equal(parsed.success, true);
+  if (parsed.success)
+    assert.equal(
+      rpcArguments("review", parsed.data, "review-cancel-key").p_cause,
+      "business_issue",
+    );
+});
+test("all image URL fields use the shared image control and explicit storage configuration", () => {
+  const fields = Object.values(operations).flatMap((spec) => spec.fields);
+  const images = fields.filter((field) =>
+    /(?:image|logo)_url$/.test(field.key),
+  );
+  assert.deepEqual(images.map((field) => field.key).sort(), [
+    "image_url",
+    "logo_url",
+  ]);
+  for (const field of images) {
+    assert.equal(field.kind, "image");
+    assert.ok(field.image?.bucket);
+    const markup = renderToStaticMarkup(
+      createElement(ImageUpload, {
+        spec: field,
+        value: "https://example.com/existing.png",
+        onChange: () => {},
+      }),
+    );
+    assert.match(markup, /type="file"/);
+    assert.match(markup, new RegExp(`data-field-path="${field.key}"`));
+    assert.match(markup, /src="https:\/\/example.com\/existing.png"/);
+    assert.doesNotMatch(markup, /type="url"/);
+  }
+  assert.equal(
+    operations.brand.fields.find((field) => field.key === "instagram_url")
+      ?.kind,
+    "url",
+  );
+  assert.equal(
+    images.find((field) => field.key === "logo_url")?.image?.fit,
+    "contain",
+  );
+});
+test("logo URLs retain URL validation and removal reaches public content as explicit null", () => {
+  const url = "https://example.com/logo.png";
+  for (const logo_url of ["", undefined, null, url]) {
+    const parsed = validateOperation("brand", { logo_url });
+    assert.equal(parsed.success, true);
+    if (parsed.success) {
+      const args = rpcArguments("brand", parsed.data, "logo-change");
+      assert.equal(
+        record(record(args.p_patch).public_content).logo_url,
+        logo_url === url ? url : null,
+      );
+    }
+  }
+  for (const logo_url of [
+    "not-a-url",
+    "javascript:alert(1)",
+    "data:image/png;base64,a",
+  ])
+    assert.equal(validateOperation("brand", { logo_url }).success, false);
+  assert.equal(
+    validateOperation("brand", { instagram_url: "not-a-url" }).success,
+    false,
+  );
+});
+test("product image validation accepts supported formats within the size limit", () => {
+  for (const type of ["image/jpeg", "image/png", "image/webp", "image/gif"])
+    assert.equal(imageError({ type, size: IMAGE_MAX_SIZE }), undefined);
+  assert.match(
+    imageError({ type: "image/svg+xml", size: 100 }) ?? "",
+    /JPG, PNG/,
+  );
+  assert.match(imageError({ type: "text/plain", size: 100 }) ?? "", /JPG, PNG/);
+  assert.match(imageError({ type: "image/png", size: 0 }) ?? "", /empty/);
+  assert.match(
+    imageError({
+      type: "image/png",
+      size: IMAGE_MAX_SIZE + 1,
+    }) ?? "",
+    /5 MB/,
+  );
+});
+test("product image paths use the authenticated user and MIME-derived extension", () => {
+  assert.equal(
+    imagePath(uuid, "unique-image", "image/jpeg"),
+    `${uuid}/unique-image.jpg`,
+  );
+  assert.equal(
+    imagePath(uuid, "unique-image", "image/webp"),
+    `${uuid}/unique-image.webp`,
+  );
+  assert.throws(() => imagePath(uuid, "unique-image", "image/svg+xml"));
+});
+test("product image removal explicitly sends SQL null instead of omitting the field", () => {
+  for (const image_url of ["", undefined, null]) {
+    const parsed = validateOperation("product", {
+      category_id: uuid,
+      sku: "IMAGE-TEST",
+      name: "Product",
+      unit_cost_cents: "0",
+      supplement_cents: "0",
+      sort_order: 0,
+      active: true,
+      track_inventory: false,
+      image_url,
+    });
+    assert.equal(parsed.success, true);
+    if (parsed.success)
+      assert.equal(
+        record(rpcArguments("product", parsed.data, "image-remove").p_data)
+          .image_url,
+        null,
+      );
+  }
+  const url = "https://example.com/product.png";
+  assert.equal(
+    record(rpcArguments("product", { image_url: url }, "image-keep").p_data)
+      .image_url,
+    url,
+  );
+});
+test("product table shows its saved thumbnail without changing the product name", () => {
+  const markup = renderToStaticMarkup(
+    createElement(DataTable, {
+      data: [
+        {
+          id: uuid,
+          name: "Churro",
+          image_url: "https://example.com/churro.png",
+        },
+      ],
+      columns: [{ key: "name", label: "Product", kind: "product" }],
+      filter: false,
+    }),
+  );
+  assert.match(markup, /src="https:\/\/example.com\/churro.png"/);
+  assert.match(markup, /alt=""/);
+  assert.match(markup, />Churro<\/span>/);
+});
+test("non-table panels retain cards with headings, actions, and footers", () => {
+  const markup = renderToStaticMarkup(
+    createElement(Panel, {
+      title: "Zelle",
+      description: "Instructions are snapshotted on each new order.",
+      actions: createElement("button", null, "Configure"),
+      footer: createElement("span", null, "Payment settings"),
+      children: createElement("p", null, "Recipient: Not configured"),
+    }),
+  );
+  const titleId = markup.match(/aria-labelledby="([^"]+)"/)?.[1];
+  assert.ok(titleId);
+  assert.ok(markup.includes(`<h2 id="${titleId}">Zelle</h2>`));
+  for (const slot of [
+    "card",
+    "card-header",
+    "card-title",
+    "card-description",
+    "card-content",
+    "card-footer",
+  ])
+    assert.match(markup, new RegExp(`data-slot="${slot}"`));
+  assert.match(markup, /Instructions are snapshotted on each new order\./);
+  assert.match(markup, /<button>Configure<\/button>/);
+  assert.match(markup, /Recipient: Not configured/);
+  assert.match(markup, /Payment settings/);
+});
+test("table panels preserve headings, actions, and footers without a card shell", () => {
+  const markup = renderToStaticMarkup(
+    createElement(TablePanel, {
+      title: "Order history",
+      description: "Payment, kitchen, and arrival are tracked independently.",
+      actions: createElement("button", null, "Add order"),
+      footer: createElement("a", { href: "/admin/orders" }, "View orders"),
+      children: createElement("div", null, "Order records"),
+    }),
+  );
+  const titleId = markup.match(/^<section aria-labelledby="([^"]+)"/)?.[1];
+  assert.ok(titleId);
+  assert.ok(markup.includes(`<h2 id="${titleId}"`));
+  assert.match(markup, /class="flex min-w-0 flex-col gap-4"/);
+  assert.match(markup, /Order history<\/h2>/);
+  assert.match(
+    markup,
+    /Payment, kitchen, and arrival are tracked independently\./,
+  );
+  assert.match(markup, /<button>Add order<\/button>/);
+  assert.match(markup, /Order records/);
+  assert.match(markup, /href="\/admin\/orders">View orders<\/a>/);
+  assert.doesNotMatch(
+    markup,
+    /data-slot="card|\bborder\b|\brounded-|\b(?:p|px|py)-/,
+  );
+});
+test("section tables keep one table frame for populated and empty states", () => {
+  for (const data of [[{ id: "1", name: "Churro" }], []]) {
+    const markup = renderToStaticMarkup(
+      createElement(TablePanel, {
+        title: "Products",
+        children: createElement(DataTable, {
+          data,
+          columns: [{ key: "name", label: "Product" }],
+          filter: false,
+        }),
+      }),
+    );
+    assert.doesNotMatch(markup, /data-slot="card/);
+    assert.equal(
+      markup.match(/class="overflow-hidden rounded-xl border"/g)?.length,
+      1,
+    );
+    assert.match(markup, /<table\b/);
+    assert.match(markup, data.length ? /Churro/ : /Nothing here yet/);
+    assert.match(markup, /Previous/);
+    assert.match(markup, /Next/);
+  }
+});
+test("customer details keep the reference card but never wrap history tables in cards", () => {
+  const markup = renderToStaticMarkup(
+    createElement(CustomerDetail, {
+      customer: {
+        name: "Customer",
+        metrics: {},
+        usual_products: [],
+        recent_orders: [],
+      },
+    }),
+  );
+  assert.equal(markup.match(/data-slot="card"/g)?.length, 5);
+  assert.match(
+    markup,
+    /data-slot="card-title"[^>]*><h2[^>]*>Customer reference/,
+  );
+  assert.equal(markup.match(/<section aria-labelledby=/g)?.length, 2);
+  assert.equal(markup.match(/<table\b/g)?.length, 2);
+});
+test("metrics retain their card presentation", () => {
+  const markup = renderToStaticMarkup(
+    createElement(Metric, {
+      label: "Active orders",
+      value: 3,
+      hint: "Ready for pickup",
+      currency: false,
+    }),
+  );
+  assert.match(markup, /data-slot="card"/);
+  assert.match(markup, /Active orders/);
+  assert.match(markup, />3<\/p>/);
+});
 test("money converts decimal strings to exact cents", () => {
   assert.equal(parseMoney("15.25"), 1525);
   assert.equal(parseMoney("0.01"), 1);
@@ -103,8 +440,8 @@ test("product command maps catalog fields but cannot set inventory quantities", 
     {
       p_id: uuid,
       name: "Cheese",
-      ingredients: "Wheat, cheese",
-      allergens: "Milk, Wheat",
+      ingredients: ["Wheat", "cheese"],
+      allergens: ["Milk", "Wheat"],
     },
     "fixed-key",
   );
@@ -161,51 +498,456 @@ test("nonexistent California daylight-saving times are rejected", () => {
   assert.throws(() => californiaTimeToISO("2026-03-08T02:30"));
 });
 
-test("form steps cover every visible field exactly once without oversized steps", () => {
+test("flat forms include every visible field once, with its own help text", () => {
   for (const operation of Object.keys(operations) as Operation[]) {
     const values = { p_declaration: uuid };
-    const steps = formSteps(operation, values);
+    const fields = visibleFields(operation, values);
+    const keys = fields.map((field) => field.key);
+    assert.equal(new Set(keys).size, keys.length, operation);
     assert.deepEqual(
-      steps.flatMap((step) => step.fields.map((field) => field.key)).sort(),
-      visibleFields(operation, values)
-        .map((field) => field.key)
-        .sort(),
+      keys,
+      operations[operation].fields
+        .filter((field) => field.kind !== "hidden")
+        .map((field) => field.key),
       operation,
     );
-    for (const step of steps) {
-      assert.ok(step.fields.length <= 4, operation);
-      if (
-        step.fields.some((field) =>
-          [
-            "groups",
-            "consumables",
-            "purchase-items",
-            "hours",
-            "exceptions",
-          ].includes(field.kind ?? ""),
-        )
-      )
-        assert.equal(step.fields.length, 1, operation);
-    }
+    for (const field of fields)
+      assert.ok(
+        field.help?.length,
+        `${operation}.${field.key} needs a useful description`,
+      );
   }
 });
 
-test("long forms are divided into focused steps, while short forms stay compact", () => {
-  assert.equal(formSteps("product", {}).length, 4);
-  assert.equal(formSteps("combo", {}).length, 4);
-  assert.equal(formSteps("category", {}).length, 1);
+test("overlay size follows form content without introducing sections or steps", () => {
   assert.equal(usesSheet("product"), true);
   assert.equal(usesSheet("category"), false);
   assert.equal(usesSheet("payment"), false);
   assert.equal(usesSheet("payment", { p_declaration: uuid }), true);
   assert.deepEqual(
-    visibleFields("payment", {}).map((f) => f.key),
+    visibleFields("payment", {}).map((field) => field.key),
     ["p_amount_cents"],
   );
   assert.equal(
     visibleFields("advance", { p_target: "ready" }).some(
-      (f) => f.key === "p_target",
+      (field) => field.key === "p_target",
     ),
     false,
   );
+});
+
+test("PostgreSQL legacy catalog UUIDs remain selectable without accepting malformed IDs", () => {
+  const legacy = "10000000-0000-0000-0000-000000000001";
+  const product = {
+    category_id: legacy,
+    sku: "OWN-SKU",
+    name: "Own product",
+    unit_cost_cents: "0",
+    supplement_cents: "0",
+    sort_order: 0,
+    active: true,
+    track_inventory: true,
+  };
+  const parsed = validateOperation("product", product);
+  assert.equal(parsed.success, true);
+  if (parsed.success)
+    assert.equal(
+      rpcArguments("product", parsed.data, "create-product").p_id,
+      null,
+    );
+  assert.equal(
+    validateOperation("product", { ...product, category_id: "not-an-id" })
+      .success,
+    false,
+  );
+});
+
+test("new categories and suppliers leave identity generation to PostgreSQL", () => {
+  for (const [operation, values] of [
+    [
+      "category",
+      {
+        p_id: "",
+        p_name: "Own category",
+        p_slug: "own-category",
+        p_sort_order: 0,
+      },
+    ],
+    ["supplier", { p_name: "Own supplier", p_active: true }],
+  ] as const) {
+    const parsed = validateOperation(operation, values);
+    assert.equal(parsed.success, true);
+    if (parsed.success)
+      assert.equal(
+        rpcArguments(operation, parsed.data, "create-record").p_id,
+        null,
+      );
+  }
+});
+
+test("blank, common and custom reasons are optional audit metadata", () => {
+  for (const reason of [
+    undefined,
+    "",
+    "Routine Update",
+    "A specific operational note",
+  ]) {
+    const parsed = validateOperation("inventory", {
+      p_product: uuid,
+      p_kind: "restock",
+      p_delta: "2",
+      p_reason: reason,
+    });
+    assert.equal(parsed.success, true);
+    if (parsed.success)
+      assert.equal(
+        rpcArguments("inventory", parsed.data, "restock-key").p_reason,
+        reason || "",
+      );
+  }
+  const args = rpcArguments(
+    "business",
+    { name: "Own business", p_reason: "Custom" },
+    "business-key",
+  );
+  assert.equal(args.p_reason, "Custom");
+  assert.equal("p_reason" in record(args.p_patch), false);
+});
+
+test("schedule exceptions allow no reason and no weekly opening windows", () => {
+  const parsed = validateOperation("hours", {
+    p_hours: [],
+    p_exceptions: [{ local_date: "2026-12-25", closed: true, reason: "" }],
+  });
+  assert.equal(parsed.success, true);
+});
+
+test("combo group IDs are generated in the database and consumables are optional", () => {
+  const parsed = validateOperation("combo", {
+    name: "Own combo",
+    slug: "own-combo",
+    base_price_cents: "10",
+    active: false,
+    sort_order: 0,
+    p_groups: [
+      {
+        name: "Components",
+        quantity: 1,
+        allow_repeats: true,
+        selection_mode: "customer",
+        sort_order: 0,
+        options: [{ product_id: uuid }],
+      },
+    ],
+  });
+  assert.equal(parsed.success, true);
+  if (parsed.success) {
+    const args = rpcArguments("combo", parsed.data, "combo-key");
+    assert.equal(args.p_id, null);
+    assert.deepEqual(args.p_consumables, []);
+    assert.equal(record((args.p_groups as unknown[])[0]).id, undefined);
+  }
+});
+
+test("empty purchase lines and combo groups give actionable errors, not raw array limits", () => {
+  for (const [operation, input, message] of [
+    [
+      "purchase",
+      { p_date: "2026-11-28", p_items: [] },
+      "Add at least one product to the purchase.",
+    ],
+    [
+      "combo",
+      {
+        name: "Own combo",
+        slug: "own-combo",
+        base_price_cents: "10",
+        active: false,
+        sort_order: 0,
+        p_groups: [],
+      },
+      "Add at least one selection group and choose its products.",
+    ],
+  ] as const) {
+    const result = validateOperation(operation, input);
+    assert.equal(result.success, false);
+    if (!result.success)
+      assert.ok(result.error.issues.some((issue) => issue.message === message));
+  }
+});
+
+test("nested validation retains each row and exact input instead of collapsing errors into the collection", () => {
+  const parsed = validateOperation("combo", {
+    name: "Test combo",
+    slug: "test-combo",
+    base_price_cents: "10",
+    active: false,
+    sort_order: 0,
+    p_groups: [
+      {
+        name: "",
+        quantity: 0,
+        allow_repeats: true,
+        selection_mode: "customer",
+        sort_order: 0,
+        options: [],
+      },
+      {
+        name: "Second",
+        quantity: 1,
+        allow_repeats: true,
+        selection_mode: "fixed",
+        sort_order: 1,
+        options: [
+          { product_id: uuid },
+          { product_id: "a0000000-0000-4000-8000-000000000002" },
+        ],
+      },
+    ],
+  });
+  assert.equal(parsed.success, false);
+  if (!parsed.success) {
+    const errors = operationErrors("combo", parsed.error.issues);
+    for (const path of [
+      "p_groups.0.name",
+      "p_groups.0.quantity",
+      "p_groups.0.options",
+      "p_groups.1.options",
+    ])
+      assert.ok(errors[path], path);
+    assert.equal(errors.p_groups, undefined);
+  }
+});
+
+test("workflow prerequisites use toasts while invalid controls keep exact field errors", () => {
+  const purchase = validateOperation("purchase", {
+    p_date: "bad-date",
+    p_items: [],
+  });
+  assert.equal(purchase.success, false);
+  if (!purchase.success) {
+    const feedback = operationFeedback("purchase", purchase.error.issues);
+    assert.deepEqual(feedback.workflow, [
+      "Add at least one product to the purchase.",
+    ]);
+    assert.equal(feedback.fields.p_items, undefined);
+    assert.ok(feedback.fields.p_date);
+  }
+  assert.match(
+    operationPrerequisite("product", { categories: [] }) ?? "",
+    /Create a category/,
+  );
+  assert.match(
+    operationPrerequisite("purchase", { products: [] }) ?? "",
+    /Create products/,
+  );
+  assert.match(
+    operationPrerequisite("batch", {}, []) ?? "",
+    /Confirm an order/,
+  );
+  assert.equal(
+    operationPrerequisite("purchase", { products: [{}], suppliers: [] }),
+    undefined,
+  );
+});
+
+test("editable text and number fields have contextual placeholders without adding stored defaults", () => {
+  for (const operation of Object.keys(operations) as Operation[]) {
+    for (const field of visibleFields(operation, { p_declaration: uuid })) {
+      if (
+        [
+          "boolean",
+          "groups",
+          "consumables",
+          "purchase-items",
+          "hours",
+          "exceptions",
+          "date",
+          "datetime",
+          "time",
+        ].includes(field.kind ?? "")
+      )
+        continue;
+      assert.ok(
+        fieldPlaceholder(field),
+        `${operation}.${field.key} needs a placeholder`,
+      );
+    }
+  }
+  const spec = { key: "sku", label: "SKU", kind: "text" as const };
+  assert.equal(fieldPlaceholder(spec), "e.g. CH-001");
+  assert.equal("default" in spec, false);
+  assert.equal(
+    fieldPlaceholder({ ...spec, placeholder: "Custom example" }),
+    "Custom example",
+  );
+  assert.equal(
+    fieldPlaceholder({ key: "date", label: "Date", kind: "date" }),
+    undefined,
+  );
+});
+
+test("numeric control types, steps and bounds match units used by validation", () => {
+  assert.deepEqual(
+    fieldInputAttributes({
+      key: "quantity",
+      label: "Quantity",
+      kind: "integer",
+      min: 1,
+      max: 50,
+    }),
+    { type: "number", inputMode: "numeric", step: 1, min: 1, max: 50 },
+  );
+  const amount = fieldInputAttributes({
+    key: "p_amount_cents",
+    label: "Amount",
+    kind: "money",
+    min: 1,
+  });
+  assert.equal(amount.type, "number");
+  assert.equal(amount.step, "0.01");
+  assert.equal(amount.min, 0.01, "one cent must not become one dollar");
+  assert.equal(
+    fieldInputAttributes({ key: "rate", label: "Tax", kind: "percent" }).max,
+    100,
+  );
+  assert.equal(
+    fieldInputAttributes({ key: "p_delta", label: "Change", kind: "integer" })
+      .min,
+    -2147483647,
+  );
+  assert.equal(
+    fieldInputAttributes({ key: "phone", label: "Phone", kind: "tel" }).type,
+    "tel",
+  );
+  assert.equal(
+    fieldInputAttributes({ key: "sku", label: "SKU", kind: "text" }).type,
+    "text",
+  );
+});
+
+test("numeric editing rejects text and exponent notation but preserves signed inventory changes", () => {
+  const integer = {
+    key: "quantity",
+    label: "Quantity",
+    kind: "integer" as const,
+    min: 1,
+  };
+  for (const invalid of ["abc", "1e3", "1.5", "+1", "-2"])
+    assert.equal(acceptsNumericInput(integer, invalid), false, invalid);
+  assert.equal(acceptsNumericInput(integer, "10"), true);
+  assert.equal(acceptsNumericInput(integer, ""), true);
+  assert.equal(acceptsNumericInput({ ...integer, min: -100 }, "-2"), true);
+  const money = { key: "amount", label: "Amount", kind: "money" as const };
+  assert.equal(acceptsNumericInput(money, "12.50"), true);
+  for (const invalid of ["abc", "1e3", "-1", "12,50"])
+    assert.equal(acceptsNumericInput(money, invalid), false, invalid);
+});
+
+test("phone country metadata and normalization preserve calling codes and significant zeros", () => {
+  assert.ok(phoneCountries.length > 200);
+  assert.equal(
+    phoneCountries.find((country) => country.value === "US")?.callingCode,
+    "1",
+  );
+  assert.equal(
+    phoneCountries.find((country) => country.value === "GB")?.callingCode,
+    "44",
+  );
+  assert.equal(
+    phoneCountries.find((country) => country.value === "US")?.flag,
+    "🇺🇸",
+  );
+  assert.equal(internationalPhone("GB", "020 7946 0018"), "+442079460018");
+  assert.equal(internationalPhone("IT", "02 36618 300"), "+390236618300");
+  assert.equal(internationalPhone("US", ""), "");
+  assert.deepEqual(phoneParts("+442079460018", "US"), {
+    country: "GB",
+    national: "2079460018",
+  });
+  assert.equal(
+    phoneParts("+12025550123", "CA").country,
+    "CA",
+    "a shared calling code must not override an explicit country choice",
+  );
+});
+
+test("ingredient and allergen chips validate and reach RPC data as arrays", () => {
+  const product = {
+    category_id: uuid,
+    sku: "TAG-001",
+    name: "Product with tags",
+    unit_cost_cents: "1.00",
+    supplement_cents: "0.00",
+    sort_order: 0,
+    active: true,
+    track_inventory: true,
+    ingredients: ["Wheat", "Milk"],
+    allergens: ["Wheat"],
+  };
+  const parsed = validateOperation("product", product);
+  assert.equal(parsed.success, true);
+  if (parsed.success) {
+    const data = record(
+      rpcArguments("product", parsed.data, "tag-product").p_data,
+    );
+    assert.deepEqual(data.ingredients, ["Wheat", "Milk"]);
+    assert.deepEqual(data.allergens, ["Wheat"]);
+  }
+  assert.equal(
+    validateOperation("product", { ...product, ingredients: [], allergens: [] })
+      .success,
+    true,
+  );
+  const invalid = validateOperation("product", {
+    ...product,
+    ingredients: [""],
+  });
+  assert.equal(invalid.success, false);
+  if (!invalid.success)
+    assert.ok(
+      operationFeedback("product", invalid.error.issues).fields.ingredients,
+    );
+});
+
+test("segmented calendar values preserve local dates and minute-precision RPC wall times", () => {
+  assert.equal(calendarInputValue(null), "");
+  assert.equal(calendarInputValue(null, true), "");
+  assert.equal(calendarInputValue(parseDate("2026-03-08")), "2026-03-08");
+  const wallTime = calendarInputValue(parseDateTime("2026-11-28T13:45"), true);
+  assert.equal(wallTime, "2026-11-28T13:45");
+  assert.equal(californiaTimeToISO(wallTime), "2026-11-28T21:45:00.000Z");
+  assert.throws(
+    () =>
+      californiaTimeToISO(
+        calendarInputValue(parseDateTime("2026-03-08T02:30"), true),
+      ),
+    /does not exist/,
+  );
+});
+
+test("chart cards retain their header, description, and empty state without sales", () => {
+  for (const kind of ["hourly", "channel"] as const) {
+    const markup = renderToStaticMarkup(
+      createElement(ReportChartCard, {
+        title: "Report chart",
+        description: "Uses actual orders only.",
+        data: [],
+        kind,
+      }),
+    );
+    for (const part of [
+      "card",
+      "card-header",
+      "card-title",
+      "card-description",
+      "card-content",
+    ])
+      assert.match(markup, new RegExp(`data-slot="${part}"`));
+    assert.match(markup, /role="region"/);
+    assert.match(markup, /<h2[^>]*>Report chart<\/h2>/);
+    assert.match(markup, /Uses actual orders only\./);
+    assert.match(markup, /No activity yet/);
+    assert.match(markup, /No sample sales are shown/);
+  }
 });

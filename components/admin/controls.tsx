@@ -1,11 +1,11 @@
 "use client";
 import { useId } from "react";
-import { format } from "date-fns";
 import {
   Field,
   FieldLabel,
   FieldDescription,
   FieldError,
+  FieldContent,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -19,12 +19,29 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  Popover,
-  PopoverTrigger,
-  PopoverContent,
-} from "@/components/ui/popover";
-import { Calendar } from "@/components/ui/calendar";
-import { Button } from "@/components/ui/button";
+  Combobox,
+  ComboboxInput,
+  ComboboxContent,
+  ComboboxList,
+  ComboboxItem,
+  ComboboxEmpty,
+} from "@/components/ui/combobox";
+import {
+  InputGroup,
+  InputGroupInput,
+  InputGroupAddon,
+} from "@/components/ui/input-group";
+import { DateInput } from "./date-input";
+import { fieldHelp, fieldPlaceholder } from "@/lib/admin/field-help";
+import {
+  fieldInputAttributes,
+  acceptsNumericInput,
+} from "@/lib/admin/field-input";
+import { TagInput } from "./tag-input";
+import { PhoneInput } from "./phone-input";
+import { selectIcon } from "./select-icons";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { Mail01Icon, Link01Icon } from "@hugeicons/core-free-icons";
 import type { FieldSpec, Option } from "@/lib/admin/operations";
 export function Choice({
   value,
@@ -33,6 +50,12 @@ export function Choice({
   label,
   id,
   invalid,
+  describedBy,
+  optional = false,
+  name,
+  errorId,
+  required,
+  placeholder,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -40,10 +63,19 @@ export function Choice({
   label: string;
   id?: string;
   invalid?: boolean;
+  describedBy?: string;
+  optional?: boolean;
+  name?: string;
+  errorId?: string;
+  required?: boolean;
+  placeholder?: string;
 }) {
+  const prompt = placeholder ?? `Choose ${label.toLowerCase()}`;
   return (
     <Select
-      items={options}
+      name={name}
+      required={required}
+      items={[{ value: null, label: prompt }, ...options]}
       value={value || null}
       onValueChange={(v) => onChange(v ?? "")}
     >
@@ -51,14 +83,41 @@ export function Choice({
         id={id}
         className="w-full"
         aria-label={label}
+        aria-required={required}
         aria-invalid={invalid}
+        aria-describedby={describedBy}
+        aria-errormessage={errorId}
+        data-field-path={name}
       >
-        <SelectValue placeholder="Select an option" />
+        <SelectValue placeholder={prompt}>
+          {(selected: string | null) => {
+            const option = options.find((option) => option.value === selected);
+            return (
+              <span className="flex min-w-0 items-center gap-2">
+                <HugeiconsIcon
+                  icon={selectIcon(selected ?? "", label)}
+                  aria-hidden="true"
+                />
+                <span className="truncate">{option?.label ?? prompt}</span>
+              </span>
+            );
+          }}
+        </SelectValue>
       </SelectTrigger>
       <SelectContent>
         <SelectGroup>
+          {optional && <SelectItem value={null}>None</SelectItem>}
+          {!options.length && (
+            <SelectItem value="unavailable" disabled>
+              No options yet
+            </SelectItem>
+          )}
           {options.map((o) => (
             <SelectItem key={o.value} value={o.value}>
+              <HugeiconsIcon
+                icon={selectIcon(o.value, label)}
+                aria-hidden="true"
+              />
               {o.label}
             </SelectItem>
           ))}
@@ -73,114 +132,240 @@ export function FormField({
   onChange,
   options,
   error,
+  name,
+  className,
 }: {
   spec: FieldSpec;
   value: unknown;
   onChange: (v: unknown) => void;
   options?: Option[];
   error?: string;
+  name?: string;
+  className?: string;
 }) {
   const id = useId();
+  const path = name ?? spec.key;
+  const help = fieldHelp(spec);
+  const placeholder = fieldPlaceholder(spec);
+  const inputAttributes = fieldInputAttributes(spec);
+  const describedBy =
+    [help ? `${id}-help` : "", error ? `${id}-error` : ""]
+      .filter(Boolean)
+      .join(" ") || undefined;
+  const accessibility = {
+    "aria-invalid": !!error,
+    "aria-describedby": describedBy,
+    "aria-errormessage": error ? `${id}-error` : undefined,
+    "data-field-path": path,
+    name: path,
+  };
+  const InputControl = ["money", "percent", "email", "url"].includes(
+    spec.kind ?? "",
+  )
+    ? InputGroupInput
+    : Input;
   const content =
     spec.kind === "boolean" ? (
       <Switch
         id={id}
         checked={Boolean(value)}
         onCheckedChange={onChange}
-        aria-invalid={!!error}
+        {...accessibility}
+      />
+    ) : spec.kind === "tags" ? (
+      <TagInput
+        id={id}
+        {...accessibility}
+        value={
+          Array.isArray(value)
+            ? value.filter((item): item is string => typeof item === "string")
+            : []
+        }
+        onChange={onChange}
+        placeholder={placeholder}
+      />
+    ) : spec.kind === "tel" ? (
+      <PhoneInput
+        id={id}
+        {...accessibility}
+        value={String(value ?? "")}
+        onChange={onChange}
+        required={spec.required}
       />
     ) : spec.kind === "select" ? (
       <Choice
         id={id}
         label={spec.label}
+        placeholder={placeholder}
         value={String(value ?? "")}
         onChange={onChange}
         options={options ?? spec.options ?? []}
         invalid={!!error}
+        describedBy={describedBy}
+        required={spec.required}
+        optional={!spec.required}
+        name={path}
+        errorId={error ? `${id}-error` : undefined}
       />
+    ) : spec.kind === "reason" ? (
+      <Combobox
+        modal={false}
+        items={(spec.options ?? []).map((option) => option.label)}
+        inputValue={String(value ?? "")}
+        value={String(value ?? "") || null}
+        onInputValueChange={(next, details) => {
+          if (
+            ["input-change", "input-clear", "clear-press"].includes(
+              details.reason,
+            )
+          )
+            onChange(next);
+        }}
+        onValueChange={(next, details) => {
+          if (next !== null || details.reason === "clear-press")
+            onChange(next ?? "");
+        }}
+      >
+        <ComboboxInput
+          id={id}
+          {...accessibility}
+          placeholder={placeholder}
+          showClear
+        />
+        <ComboboxContent>
+          <ComboboxEmpty>
+            No matching reasons. You can keep your own text.
+          </ComboboxEmpty>
+          <ComboboxList>
+            {(item: string) => (
+              <ComboboxItem key={item} value={item}>
+                {item}
+              </ComboboxItem>
+            )}
+          </ComboboxList>
+        </ComboboxContent>
+      </Combobox>
     ) : spec.kind === "textarea" ? (
       <Textarea
         className="max-h-48 resize-y"
         id={id}
         value={String(value ?? "")}
         onChange={(e) => onChange(e.target.value)}
-        aria-invalid={!!error}
+        {...accessibility}
         required={spec.required}
         rows={3}
+        placeholder={placeholder}
       />
-    ) : spec.kind === "date" ? (
-      <div className="flex items-center gap-2">
-        <Input
-          id={id}
-          type="date"
-          value={String(value ?? "")}
-          onChange={(e) => onChange(e.target.value)}
-          aria-invalid={!!error}
-          required={spec.required}
-        />
-        <Popover>
-          <PopoverTrigger
-            render={<Button variant="outline" type="button" />}
-            aria-label={`Open ${spec.label} calendar`}
-          >
-            Calendar
-          </PopoverTrigger>
-          <PopoverContent className="w-auto p-0">
-            <Calendar
-              mode="single"
-              selected={
-                typeof value === "string" && value
-                  ? new Date(value + "T12:00:00")
-                  : undefined
-              }
-              onSelect={(date) =>
-                onChange(date ? format(date, "yyyy-MM-dd") : "")
-              }
-            />
-          </PopoverContent>
-        </Popover>
-      </div>
-    ) : (
-      <Input
+    ) : spec.kind === "date" || spec.kind === "datetime" ? (
+      <DateInput
         id={id}
-        type={
-          spec.kind === "datetime"
-            ? "datetime-local"
-            : spec.kind === "time"
-              ? "time"
-              : spec.kind === "email"
-                ? "email"
-                : spec.kind === "url"
-                  ? "url"
-                  : "text"
-        }
-        inputMode={
-          ["integer", "money", "percent"].includes(spec.kind ?? "")
-            ? "decimal"
-            : undefined
-        }
+        label={spec.label}
+        labelledBy={`${id}-label`}
+        value={String(value ?? "")}
+        onChange={onChange}
+        dateTime={spec.kind === "datetime"}
+        {...accessibility}
+        required={spec.required}
+      />
+    ) : (
+      <InputControl
+        id={id}
+        {...inputAttributes}
+        onKeyDown={(event) => {
+          if (
+            inputAttributes.type !== "number" ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.altKey
+          )
+            return;
+          if (
+            ["e", "E", "+"].includes(event.key) ||
+            (spec.kind === "integer" && [".", ","].includes(event.key)) ||
+            (event.key === "-" && Number(inputAttributes.min) >= 0)
+          )
+            event.preventDefault();
+        }}
+        onPaste={(event) => {
+          if (
+            inputAttributes.type === "number" &&
+            !acceptsNumericInput(
+              spec,
+              event.clipboardData.getData("text").trim(),
+            )
+          )
+            event.preventDefault();
+        }}
         value={String(value ?? "")}
         onChange={(e) => onChange(e.target.value)}
-        aria-invalid={!!error}
+        {...accessibility}
         required={spec.required}
-        placeholder={spec.kind === "money" ? "0.00" : undefined}
+        placeholder={placeholder}
       />
     );
+  const control = ["money", "percent", "email", "url"].includes(
+    spec.kind ?? "",
+  ) ? (
+    <InputGroup>
+      {content}
+      <InputGroupAddon
+        align={spec.kind === "percent" ? "inline-end" : "inline-start"}
+        aria-hidden="true"
+      >
+        {spec.kind === "money" ? (
+          "USD"
+        ) : spec.kind === "percent" ? (
+          "%"
+        ) : (
+          <HugeiconsIcon
+            icon={spec.kind === "email" ? Mail01Icon : Link01Icon}
+          />
+        )}
+      </InputGroupAddon>
+    </InputGroup>
+  ) : (
+    content
+  );
+  const label = (
+    <FieldLabel
+      id={`${id}-label`}
+      htmlFor={
+        spec.kind === "date" || spec.kind === "datetime" ? undefined : id
+      }
+    >
+      {spec.label}
+      {!spec.required && spec.kind !== "boolean" && (
+        <span className="text-muted-foreground"> (optional)</span>
+      )}
+    </FieldLabel>
+  );
+  const feedback = (
+    <>
+      {help && <FieldDescription id={`${id}-help`}>{help}</FieldDescription>}
+      {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
+    </>
+  );
   return (
     <Field
+      className={className}
       data-invalid={!!error}
       orientation={spec.kind === "boolean" ? "horizontal" : "vertical"}
     >
-      <FieldLabel htmlFor={id}>
-        {spec.label}
-        {spec.kind === "datetime" ? " (California time)" : ""}
-        {!spec.required && spec.kind !== "boolean" ? (
-          <span className="text-muted-foreground"> (optional)</span>
-        ) : null}
-      </FieldLabel>
-      {content}
-      {spec.help && <FieldDescription>{spec.help}</FieldDescription>}
-      {error && <FieldError>{error}</FieldError>}
+      {spec.kind === "boolean" ? (
+        <>
+          {control}
+          <FieldContent>
+            {label}
+            {feedback}
+          </FieldContent>
+        </>
+      ) : (
+        <>
+          {label}
+          {control}
+          {feedback}
+        </>
+      )}
     </Field>
   );
 }

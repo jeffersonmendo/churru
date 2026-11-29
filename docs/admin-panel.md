@@ -97,8 +97,8 @@ joining the kitchen and cash collection before delivery.
 
 All amounts are exact integer cents at the server boundary; UI inputs use USD.
 Tax percentage converts to basis points. Date-only reports use California days,
-including daylight-saving boundaries. Date/time inputs are explicitly California
-wall time and converted to UTC, never interpreted in the server's timezone.
+including daylight-saving boundaries. Date/time inputs represent business-local
+wall time in California and are converted to UTC, never interpreted in the server's timezone.
 Nonexistent spring-transition wall times are rejected.
 
 ## UI and data behavior
@@ -108,25 +108,57 @@ preserved. The requested primitives are installed; forms use `FieldGroup`/`Field
 and native semantic forms, as recommended by current Base UI shadcn guidance.
 Data Table is composed from the installed Table and the current TanStack Table 9
 feature API; it is not a standalone registry component.
+Charts retain their own Card header, title, description, and content, including
+empty states, on Overview, Analytics, and Finances. Non-table sections use `Panel`
+cards, including payment settings, business configuration, and order details.
+Sections containing Data Tables use `TablePanel`, a flat section without an outer
+Card; the table keeps its own frame. Form layouts do not remove chart cards.
 
 Long forms use a desktop Sheet and a mobile Drawer; short desktop forms use Dialog.
 Titles, descriptions, and footer actions stay outside the scroll container. Only
-the form body scrolls, including at short viewport heights. Overlay sections use
-spacing rather than decorative separators; footers are not sticky overlays over
-form controls.
-Overlay bodies omit visible section headings and step labels. Field labels and
-functional navigation remain visible; legends and step announcements stay available
-to assistive technology.
-Multi-step forms retain all values when moving Back/Next and only mutate on final
-submission. Combo groups, opening windows, and purchase lines are edited one at a
-time; allowed products are searchable and paginated (four per page on desktop,
-two on mobile). Manual orders separate customer
-details, combo configuration, and exact quote approval. Navigation collapses into
+the form body scrolls, including at short viewport heights. Footers are not sticky
+overlays over form controls.
+Operation forms use one flat, scrollable `FieldGroup`, without decorative section
+titles or introductory section descriptions. Per-field labels, help and errors
+remain.
+Semantic legends are retained for actual radio/checkbox collections, not added
+for arbitrary form sections. Fields are never split every four inputs. Unit costs,
+quantities, and short identifiers share columns when the overlay is wide enough;
+descriptions and switches span the row.
+Every editable operation field has linked help text, with linked inline errors and
+focus recovery after a failed submission. Nested errors retain the exact row/input
+path, reveal its editor/tab, and do not steal focus while the user corrects it.
+Validation runs before confirmation or mutation. Invalid input values use inline errors; missing collections/setup and operation/network failures use toasts.
+Combo groups, opening windows, and purchase lines retain their repeatable-record
+navigation; product options remain searchable and paginated. Manual orders combine
+customer, payment, and combo editing in one view; only the server-priced quote and
+customer approval use a separate review stage. Navigation collapses into
 a mobile sheet. The account dropdown includes role-scoped settings, password change,
 storefront access, and sign-out. Primitives use flat borders without decorative
 shadows; keyboard-focus and validation indicators are preserved. Product supplements
 open a focused substep instead of adding an input to every selected product.
 Forms have labeled controls, validation feedback, progress states, and toast results.
+All image URL fields use the shared `image` form kind and file-upload control:
+product photos and the logo in Settings → Web & brand. Existing image URLs still
+preview correctly; normal links such as Instagram remain URL inputs. Logos use
+contain sizing to avoid cropping. Products show thumbnails in the products table,
+and brand settings show the saved logo rather than a raw image URL.
+Files upload only when saving: JPG, PNG, WebP or GIF, up to 5 MB. Upload failures
+preserve the form for retry without saving the operation. Successful uploads are
+reused per field if the RPC needs retrying. Cancel uploads nothing; removal sends
+an explicit null for the image field, including `public_content.logo_url`.
+Apply migration `20261128124000_product_images.sql` to provision the public
+`product-images` bucket and `20261128140000_brand_images.sql` for the public
+`brand-images` bucket. Only active owners/admins may upload, using their
+own user-ID folder; no service key or public write policy is used. Objects are
+immutable. Removing/replacing an image updates its URL, not the old object;
+unused uploads are retained for operator-managed cleanup, avoiding deletion of
+images still referenced by another product or an uncertain save.
+Migration `20261128141000_configuration_singleton.sql` targets the settings row by
+its singleton key, allowing brand and other settings to save through PostgREST's
+safe-update guard. The guard stays enabled, with authorization/audit/idempotency
+unchanged. Browser tests exercise the real HTTP guard; SQL tests check the targeted
+write and saved content without relaxing Supabase's restricted library-loading rules.
 Auth loading fallbacks are noninteractive skeletons, not replacement forms that
 could discard typed credentials during hydration.
 Tables clearly distinguish a server-loaded batch from client-side filtering and
@@ -163,18 +195,94 @@ The installed TypeScript 7 currently prevents `typescript-eslint` from starting;
 ESLint cannot run until its TypeScript compatibility is resolved. Type checking,
 unit tests, browser tests, and builds are separate checks.
 
-The browser smoke test uses local Supabase only. It creates temporary staff accounts
-and uniquely named catalog fixtures, exercises access/navigation/catalog/stock, takes
-screenshots in `/tmp`, checks mobile overflow and restricted roles, and removes its
-own fixtures in `finally`. Chrome's default macOS executable can be overridden with
-`CHROME_PATH`. `ADMIN_TEST_URL` can override the local application URL.
+The browser smoke test starts its **own disposable local Supabase project and production
+Next.js app copy**, with random project identity and separate ports/build output. It never uses
+the working `supabase_db_churru` database or the app on port 3000. Temporary staff and
+`Browser product…` fixtures exist only in that isolated stack, so they cannot appear
+and disappear in the operator's catalog. Tests exercise access/navigation/catalog/stock,
+take screenshots in `/tmp`, and check mobile overflow and restricted roles.
+
+The runner stops only its own random project and deletes its volumes/app copy in
+`finally`, also on SIGINT/SIGTERM. If forcibly killed with SIGKILL, its isolated resources
+can remain, but still cannot pollute the working database; remove the printed project
+with `supabase stop --project-id <printed-churru-e2e-id> --no-backup`.
+Docker and Supabase CLI are required. Chrome's default macOS executable can be
+overridden with `CHROME_PATH`. App/database targets are owned by the runner, not
+overridable with `ADMIN_TEST_URL`. Running `scripts/test-admin.mjs` directly is rejected
+with the runnable continuation `npm run test:admin:e2e`.
+
+Fresh databases receive the initial business catalog through migration `20261128130000`,
+not a setup button or manual snippet. Later migrations preserve operator data. See the
+backend initialization instructions. The isolated runner executes pgTAP SQL suites
+before building/testing the production app.
 
 ## Integration boundaries
 
 No WhatsApp webhook or message sender has been built or deployed. Outbox entries
-will not send themselves. No banking API moves money. Product photos and receipts
-use URL/reference fields; binary upload/storage buckets are not implemented here.
+will not send themselves. No banking API moves money. Product photos and logos use
+the `product-images` and `brand-images` Storage buckets; receipts still use URL/reference fields without
+binary upload support.
 Public brand settings are persisted, but the existing marketing storefront still
 needs to consume those RPC fields. No public signup, hosted deployment, staff
 management UI, demand forecasting, or automated production recommendations are added.
 The database is not reset by this panel work; new migrations are additive.
+
+## Forms and navigation caching
+
+Forms compose shadcn Base UI Field/FieldGroup, accessible labels and inline FieldError
+for validation. Optional reasons accept a common suggestion, custom text, or nothing.
+Operation/network errors use the shared Base UI toaster; contextual warnings remain inline.
+Purchases and combos still need actual products/components: empty arrays get actionable messages.
+
+Visited page segments stay in Next.js's browser-local Router Cache for 120 seconds
+(`experimental.staleTimes`). No private RPC response enters a shared server cache.
+Server Actions invalidate the admin layout after successful mutations. Live operations
+poll every 30 seconds; catalog/settings do not poll. Refresh is available manually.
+Auth cookie changes invalidate the client Router Cache on sign-in/sign-out.
+
+Input types follow the data model: integer quantities use `number`/step 1, USD
+amounts use `number`/step 0.01 with dollar-denominated limits, and percentages
+range from 0 to 100. Numeric editing rejects exponent notation and pasted text;
+server validation remains authoritative. Inventory deltas can still be negative.
+Phones use `tel`; SKU/reference codes stay text to preserve formatting and leading
+zeros. Contextual placeholders are examples only, never saved defaults. Date and date/time fields use React Aria segmented editing and an accessible
+calendar popover, including report filters. Optional dates can be cleared.
+Calendar popovers stay within their owning form overlay for focus containment;
+date-only values remain ISO dates without timezone conversion. Time-only fields
+retain native editing. Repetitive timezone suffixes are omitted from labels.
+
+Phone fields compose a country/calling-code combobox and a `tel` input in one
+InputGroup. Country names and prefixes remain accessible; flags are decorative.
+Calling codes come from libphonenumber-js metadata, and submitted values use the
+full international number. Currency/percentage units and email, URL, and search
+icons use InputGroup addons; segmented dates have an icon-only calendar trigger. Select options and selected labels share icons.
+
+Ingredients and allergens use inline removable chips, not comma-separated
+strings. Enter commits one tag without submitting the form. Empty arrays remain
+valid, and the database receives string arrays unchanged. No example tags are
+preloaded. Emblor 1.4.8 declares React 18 peers; this React 19 project reuses its
+existing Base UI chip primitives instead of forcing an incompatible dependency.
+
+Local field validation precedes workflow prerequisites and network requests. The
+global toast viewport uses the feedback layer above the z-50 overlay layer;
+browser tests verify hit-testing and closing toasts while dialogs, sheets and
+drawers remain open, not just their DOM visibility.
+
+## Initial content and cancellation policy
+
+Fresh databases get the real catalog, all 18 editable transactional messages, known
+brand content and the published cancellation policy through the initial data migration.
+They are not loaded again on application startup or ordinary upgrades. The bot sender
+and public storefront must still consume that data; defaults do not implement those
+integrations or send messages by themselves.
+
+From an order, choose a cancellation cause: customer cancellation/no-show, business
+problem, or abuse/other manual review. Customer cancellations allow 50% of paid funds
+before preparation and no standard refund after preparation starts; business problems
+allow a full refund. Abuse/other cases require a specific private reason and owner
+refund review. The same classification applies when cancelling payment review.
+
+The order page shows the remaining allowance and prefills it in **Record refund**.
+That action records money already returned outside Churru, not an automatic transfer.
+Only an owner may approve a policy exception, with an explicit checkbox and reason;
+received-funds limits and active-order payment protections cannot be overridden.

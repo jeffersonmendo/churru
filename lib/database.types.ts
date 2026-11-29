@@ -16,7 +16,7 @@ export type Database = {
     }
     Functions: {
       admin_accept_manual_cash: {
-        Args: { p_key: string; p_order: string; p_reason: string }
+        Args: { p_key: string; p_order: string; p_reason?: string }
         Returns: Json
       }
       admin_adjust_inventory: {
@@ -25,7 +25,7 @@ export type Database = {
           p_key: string
           p_kind: string
           p_product: string
-          p_reason: string
+          p_reason?: string
           p_unit_cost_cents?: number
         }
         Returns: Json
@@ -36,10 +36,11 @@ export type Database = {
       }
       admin_cancel_order: {
         Args: {
+          p_cause?: string
           p_key: string
           p_no_show?: boolean
           p_order: string
-          p_reason: string
+          p_reason?: string
         }
         Returns: Json
       }
@@ -48,7 +49,7 @@ export type Database = {
         Returns: Json
       }
       admin_configure_business: {
-        Args: { p_key: string; p_patch: Json; p_reason: string }
+        Args: { p_key: string; p_patch: Json; p_reason?: string }
         Returns: Json
       }
       admin_configure_payment: {
@@ -58,7 +59,7 @@ export type Database = {
           p_instructions: string
           p_key: string
           p_method: string
-          p_reason: string
+          p_reason?: string
           p_recipient: string
         }
         Returns: Json
@@ -79,7 +80,7 @@ export type Database = {
           p_key: string
           p_minutes: number
           p_order: string
-          p_reason: string
+          p_reason?: string
         }
         Returns: Json
       }
@@ -177,7 +178,8 @@ export type Database = {
           p_amount_cents: number
           p_key: string
           p_order: string
-          p_reason: string
+          p_policy_exception?: boolean
+          p_reason?: string
           p_reference?: string
         }
         Returns: Json
@@ -188,7 +190,7 @@ export type Database = {
           p_key: string
           p_order: string
           p_payer_name: string
-          p_reason: string
+          p_reason?: string
         }
         Returns: Json
       }
@@ -212,21 +214,22 @@ export type Database = {
           p_key: string
           p_notification: string
           p_provider_message_id?: string
-          p_reason: string
+          p_reason?: string
         }
         Returns: Json
       }
       admin_resolve_payment_review: {
         Args: {
           p_action: string
+          p_cause?: string
           p_key: string
           p_order: string
-          p_reason: string
+          p_reason?: string
         }
         Returns: Json
       }
       admin_revoke_tracking: {
-        Args: { p_key: string; p_order: string; p_reason: string }
+        Args: { p_key: string; p_order: string; p_reason?: string }
         Returns: Json
       }
       admin_save_category: {
@@ -268,7 +271,7 @@ export type Database = {
           p_key: string
           p_order: string
           p_ready_at: string
-          p_reason: string
+          p_reason?: string
         }
         Returns: Json
       }
@@ -277,7 +280,7 @@ export type Database = {
           p_exceptions: Json
           p_hours: Json
           p_key: string
-          p_reason: string
+          p_reason?: string
         }
         Returns: Json
       }

@@ -7,9 +7,9 @@ import {
 } from "@hugeicons/core-free-icons";
 import { type AdminData } from "@/lib/admin/data";
 import { record, rows, text, number } from "@/lib/admin/format";
-import { PageHeading, Panel, Metric } from "./shared";
+import { PageHeading, Panel, TablePanel, Metric } from "./shared";
 import { OperationDialog } from "./operation-dialog";
-import { ReportChart } from "./report-chart";
+import { ReportChartCard } from "./report-chart";
 import { DataTable, type Column } from "./data-table";
 import {
   ItemGroup,
@@ -132,12 +132,11 @@ export function Overview({ data }: { data: AdminData }) {
         />
       </div>
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.65fr)_minmax(300px,1fr)]">
-        <Panel
+        <ReportChartCard
           title="Today's order flow"
           description="Order volume by hour · California time"
-        >
-          <ReportChart data={today.hourly_demand} />
-        </Panel>
+          data={today.hourly_demand}
+        />
         <Panel
           title={
             ready.every((i) => i.done)
@@ -199,7 +198,7 @@ export function Overview({ data }: { data: AdminData }) {
           currency={false}
         />
       </div>
-      <Panel
+      <TablePanel
         title="Recent orders"
         description="The latest activity from your shared order system."
         actions={
@@ -219,7 +218,7 @@ export function Overview({ data }: { data: AdminData }) {
           empty="Your first order starts here"
           description="Orders from WhatsApp and manual entry will appear here when created."
         />
-      </Panel>
+      </TablePanel>
     </>
   );
 }

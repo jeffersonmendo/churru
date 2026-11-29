@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import {
   Card,
   CardHeader,
@@ -11,9 +11,16 @@ import {
   CardFooter,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import {
+  InputGroup,
+  InputGroupInput,
+  InputGroupAddon,
+} from "@/components/ui/input-group";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { Search01Icon, FilterHorizontalIcon } from "@hugeicons/core-free-icons";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Choice } from "./controls";
+import { DateInput } from "./date-input";
 import { money, number } from "@/lib/admin/format";
 export function PageHeading({
   title,
@@ -27,10 +34,7 @@ export function PageHeading({
   return (
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div className="flex flex-col gap-2">
-        <p className="text-xs font-medium uppercase tracking-widest text-muted-foreground">
-          Churru workspace
-        </p>
-        <h1 className="text-3xl font-semibold tracking-tight">{title}</h1>
+        <h1 className="text-xl font-normal tracking-tight">{title}</h1>
         <p className="text-sm text-muted-foreground md:text-base">
           {description}
         </p>
@@ -41,33 +45,72 @@ export function PageHeading({
     </div>
   );
 }
+type PanelProps = {
+  title: string;
+  description?: string;
+  children: ReactNode;
+  footer?: ReactNode;
+  actions?: ReactNode;
+};
 export function Panel({
   title,
   description,
   children,
   footer,
   actions,
-}: {
-  title: string;
-  description?: string;
-  children: ReactNode;
-  footer?: ReactNode;
-  actions?: ReactNode;
-}) {
+}: PanelProps) {
+  const titleId = useId();
   return (
-    <Card className="min-w-0">
+    <Card role="region" aria-labelledby={titleId} className="min-w-0">
       <CardHeader>
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex flex-col gap-1">
-            <CardTitle>{title}</CardTitle>
+          <div className="flex min-w-0 flex-col gap-1">
+            <CardTitle>
+              <h2 id={titleId}>{title}</h2>
+            </CardTitle>
             {description && <CardDescription>{description}</CardDescription>}
           </div>
-          {actions}
+          {actions && (
+            <div className="flex flex-wrap items-center gap-2">{actions}</div>
+          )}
         </div>
       </CardHeader>
-      <CardContent>{children}</CardContent>
-      {footer && <CardFooter>{footer}</CardFooter>}
+      <CardContent className="min-w-0">{children}</CardContent>
+      {footer && <CardFooter className="flex-wrap gap-2">{footer}</CardFooter>}
     </Card>
+  );
+}
+export function TablePanel({
+  title,
+  description,
+  children,
+  footer,
+  actions,
+}: PanelProps) {
+  const titleId = useId();
+  return (
+    <section aria-labelledby={titleId} className="flex min-w-0 flex-col gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-1">
+          <h2
+            id={titleId}
+            className="font-heading text-base leading-normal font-medium"
+          >
+            {title}
+          </h2>
+          {description && (
+            <p className="text-sm text-muted-foreground">{description}</p>
+          )}
+        </div>
+        {actions && (
+          <div className="flex flex-wrap items-center gap-2">{actions}</div>
+        )}
+      </div>
+      <div className="flex min-w-0 flex-col gap-3">{children}</div>
+      {footer && (
+        <div className="flex flex-wrap items-center gap-2">{footer}</div>
+      )}
+    </section>
   );
 }
 export function Metric({
@@ -87,7 +130,7 @@ export function Metric({
         <CardDescription>{label}</CardDescription>
       </CardHeader>
       <CardContent>
-        <p className="text-3xl font-semibold tabular-nums tracking-tight">
+        <p className="text-3xl font-medium tabular-nums tracking-tight">
           {currency
             ? money(value)
             : new Intl.NumberFormat("en-US").format(number(value))}
@@ -138,21 +181,23 @@ export function ServerFilters({
         {from && (
           <>
             <Field className="w-auto">
-              <FieldLabel htmlFor="filter-from">From (California)</FieldLabel>
-              <Input
+              <FieldLabel id="filter-from-label">From</FieldLabel>
+              <DateInput
                 id="filter-from"
-                type="date"
+                label="From"
+                labelledBy="filter-from-label"
                 value={values.from}
-                onChange={(e) => set("from", e.target.value)}
+                onChange={(value) => set("from", value)}
               />
             </Field>
             <Field className="w-auto">
-              <FieldLabel htmlFor="filter-until">Through</FieldLabel>
-              <Input
+              <FieldLabel id="filter-until-label">Through</FieldLabel>
+              <DateInput
                 id="filter-until"
-                type="date"
+                label="Through"
+                labelledBy="filter-until-label"
                 value={values.until}
-                onChange={(e) => set("until", e.target.value)}
+                onChange={(value) => set("until", value)}
               />
             </Field>
           </>
@@ -160,18 +205,25 @@ export function ServerFilters({
         {search !== undefined && !view && (
           <Field className="w-auto min-w-40">
             <FieldLabel htmlFor="filter-search">Search all records</FieldLabel>
-            <Input
-              id="filter-search"
-              value={values.search}
-              onChange={(e) => set("search", e.target.value)}
-              placeholder="Phone, name, or order #"
-            />
+            <InputGroup>
+              <InputGroupInput
+                id="filter-search"
+                type="search"
+                value={values.search}
+                onChange={(e) => set("search", e.target.value)}
+                placeholder="Phone, name, or order #"
+              />
+              <InputGroupAddon align="inline-start">
+                <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
+              </InputGroupAddon>
+            </InputGroup>
           </Field>
         )}
         {status && (
           <Field className="w-auto min-w-40">
-            <FieldLabel>Status</FieldLabel>
+            <FieldLabel htmlFor="filter-status">Status</FieldLabel>
             <Choice
+              id="filter-status"
               label="Order status"
               value={values.status}
               options={[
@@ -183,15 +235,24 @@ export function ServerFilters({
                 "cancelled",
                 "expired",
                 "no_show",
-              ].map((value) => ({ value, label: value.replaceAll("_", " ") }))}
+              ].map((value) => ({
+                value,
+                label:
+                  value === "all"
+                    ? "All statuses"
+                    : value
+                        .replaceAll("_", " ")
+                        .replace(/\b\w/g, (letter) => letter.toUpperCase()),
+              }))}
               onChange={(v) => set("status", v)}
             />
           </Field>
         )}
         {view && (
           <Field className="w-auto min-w-40">
-            <FieldLabel>View</FieldLabel>
+            <FieldLabel htmlFor="filter-view">View</FieldLabel>
             <Choice
+              id="filter-view"
               label="Record view"
               value={values.view}
               options={view}
@@ -200,6 +261,11 @@ export function ServerFilters({
           </Field>
         )}
         <Button variant="outline" type="submit">
+          <HugeiconsIcon
+            icon={FilterHorizontalIcon}
+            data-icon="inline-start"
+            aria-hidden="true"
+          />
           Apply filters
         </Button>
       </FieldGroup>

@@ -8,7 +8,7 @@ import {
   label,
   type Row,
 } from "@/lib/admin/format";
-import { PageHeading, Panel } from "./shared";
+import { PageHeading, Panel, TablePanel } from "./shared";
 import { OperationDialog } from "./operation-dialog";
 import { DataTable } from "./data-table";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
@@ -91,7 +91,7 @@ export function SettingsView({ data }: { data: AdminData }) {
           </Panel>
         </TabsContent>
         <TabsContent value="hours">
-          <Panel
+          <TablePanel
             title="California operating hours"
             description="Date exceptions take priority over the recurring weekly windows."
             actions={
@@ -136,7 +136,7 @@ export function SettingsView({ data }: { data: AdminData }) {
                 ]}
               />
             </div>
-          </Panel>
+          </TablePanel>
         </TabsContent>
         <TabsContent value="payments">
           <div className="grid gap-5 lg:grid-cols-2">
@@ -250,9 +250,23 @@ export function SettingsView({ data }: { data: AdminData }) {
               ].map((key) => (
                 <Item key={key}>
                   <ItemContent>
-                    <ItemTitle>{label(key)}</ItemTitle>
+                    <ItemTitle>
+                      {key === "logo_url" ? "Logo" : label(key)}
+                    </ItemTitle>
                     <ItemDescription>
-                      {text(publicContent[key], "Not configured")}
+                      {key === "logo_url" && publicContent[key] ? (
+                        // The shared upload control also preserves existing external image URLs.
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={text(publicContent[key])}
+                          alt="Business logo"
+                          width={96}
+                          height={96}
+                          className="size-24 object-contain"
+                        />
+                      ) : (
+                        text(publicContent[key], "Not configured")
+                      )}
                     </ItemDescription>
                   </ItemContent>
                 </Item>
@@ -261,7 +275,7 @@ export function SettingsView({ data }: { data: AdminData }) {
           </Panel>
         </TabsContent>
         <TabsContent value="messages">
-          <Panel
+          <TablePanel
             title="Transactional messages"
             description="No promotions or paid Meta templates. The mandatory Zelle safety warning cannot be removed by editing these texts."
             actions={
@@ -287,7 +301,7 @@ export function SettingsView({ data }: { data: AdminData }) {
                 />
               )}
             />
-          </Panel>
+          </TablePanel>
         </TabsContent>
       </Tabs>
     </>

@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useActionState } from "react";
+import { useActionState, useEffect, useRef } from "react";
 import { signIn, sendRecovery, changePassword } from "@/app/auth/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,6 +9,7 @@ import {
   FieldGroup,
   FieldLabel,
   FieldDescription,
+  FieldError,
 } from "@/components/ui/field";
 import {
   Card,
@@ -19,6 +20,7 @@ import {
   CardFooter,
 } from "@/components/ui/card";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
+import { toast } from "@/components/ui/toast";
 import { Spinner } from "@/components/ui/spinner";
 import { Separator } from "@/components/ui/separator";
 export function AuthForm({
@@ -35,6 +37,21 @@ export function AuthForm({
         ? sendRecovery
         : changePassword;
   const [state, formAction, pending] = useActionState(action, {});
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (!pending && state.errors)
+      form.current
+        ?.querySelector<HTMLElement>('[aria-invalid="true"]')
+        ?.focus();
+  }, [state, pending]);
+  useEffect(() => {
+    if (state.error)
+      toast.add({
+        type: "error",
+        title: "Unable to complete the request",
+        description: state.error,
+      });
+  }, [state]);
   const title =
     mode === "login"
       ? "Good things start here."
@@ -63,7 +80,12 @@ export function AuthForm({
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <form action={formAction} className="flex flex-col gap-5">
+            <form
+              ref={form}
+              noValidate
+              action={formAction}
+              className="flex flex-col gap-5"
+            >
               {notice && (
                 <Alert>
                   <AlertDescription>
@@ -75,12 +97,6 @@ export function AuthForm({
                   </AlertDescription>
                 </Alert>
               )}
-              {state.error && (
-                <Alert variant="destructive">
-                  <AlertTitle>We couldn't complete that</AlertTitle>
-                  <AlertDescription>{state.error}</AlertDescription>
-                </Alert>
-              )}
               {state.success && (
                 <Alert>
                   <AlertTitle>Check your inbox</AlertTitle>
@@ -89,53 +105,86 @@ export function AuthForm({
               )}
               <FieldGroup>
                 {mode !== "reset" && (
-                  <Field>
+                  <Field data-invalid={!!state.errors?.email}>
                     <FieldLabel htmlFor="email">Email address</FieldLabel>
                     <Input
                       id="email"
                       name="email"
+                      aria-invalid={!!state.errors?.email}
+                      aria-describedby={`email-help${state.errors?.email ? " email-error" : ""}`}
                       type="email"
                       autoComplete="email"
                       placeholder="you@example.com"
                       required
                       disabled={pending}
                     />
+                    <FieldDescription id="email-help">
+                      Use the email address associated with your staff account.
+                    </FieldDescription>
+                    {state.errors?.email && (
+                      <FieldError id="email-error">
+                        {state.errors.email}
+                      </FieldError>
+                    )}
                   </Field>
                 )}
                 {mode !== "forgot" && (
-                  <Field>
+                  <Field data-invalid={!!state.errors?.password}>
                     <FieldLabel htmlFor="password">
                       {mode === "reset" ? "New password" : "Password"}
                     </FieldLabel>
                     <Input
                       id="password"
                       name="password"
+                      aria-invalid={!!state.errors?.password}
+                      aria-describedby={`password-help${state.errors?.password ? " password-error" : ""}`}
                       type="password"
                       autoComplete={
                         mode === "reset" ? "new-password" : "current-password"
+                      }
+                      placeholder={
+                        mode === "reset"
+                          ? "At least 12 characters"
+                          : "Enter your password"
                       }
                       minLength={mode === "reset" ? 12 : undefined}
                       required
                       disabled={pending}
                     />
-                    {mode === "reset" && (
-                      <FieldDescription>
-                        Use at least 12 characters.
-                      </FieldDescription>
+                    <FieldDescription id="password-help">
+                      {mode === "reset"
+                        ? "Use a new password with 12 to 128 characters."
+                        : "Enter your current staff account password."}
+                    </FieldDescription>
+                    {state.errors?.password && (
+                      <FieldError id="password-error">
+                        {state.errors.password}
+                      </FieldError>
                     )}
                   </Field>
                 )}
                 {mode === "reset" && (
-                  <Field>
+                  <Field data-invalid={!!state.errors?.confirm}>
                     <FieldLabel htmlFor="confirm">Confirm password</FieldLabel>
                     <Input
                       id="confirm"
                       name="confirm"
+                      placeholder="Repeat your new password"
+                      aria-invalid={!!state.errors?.confirm}
+                      aria-describedby={`confirm-help${state.errors?.confirm ? " confirm-error" : ""}`}
                       type="password"
                       autoComplete="new-password"
                       required
                       disabled={pending}
                     />
+                    <FieldDescription id="confirm-help">
+                      Re-enter the new password exactly as written above.
+                    </FieldDescription>
+                    {state.errors?.confirm && (
+                      <FieldError id="confirm-error">
+                        {state.errors.confirm}
+                      </FieldError>
+                    )}
                   </Field>
                 )}
                 <Button type="submit" disabled={pending}>

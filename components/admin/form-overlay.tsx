@@ -96,7 +96,7 @@ export function FormOverlay({
       <OverlayModeContext value="drawer">
         <Drawer open={open} onOpenChange={change} showSwipeHandle>
           <DrawerTrigger render={trigger} />
-          <DrawerContent>
+          <DrawerContent className="overflow-clip">
             <DrawerHeader className="shrink-0">
               <DrawerTitle>{title}</DrawerTitle>
               <DrawerDescription>{description}</DrawerDescription>
@@ -119,7 +119,7 @@ export function FormOverlay({
           <SheetContent
             side="right"
             showCloseButton={!pending}
-            className="gap-0 overflow-hidden data-[side=right]:w-full data-[side=right]:sm:max-w-xl"
+            className="gap-0 overflow-clip data-[side=right]:w-full data-[side=right]:sm:max-w-xl"
           >
             <SheetHeader className="shrink-0 pr-12">
               <SheetTitle>{title}</SheetTitle>
@@ -136,7 +136,7 @@ export function FormOverlay({
         <DialogTrigger render={trigger} />
         <DialogContent
           showCloseButton={!pending}
-          className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg"
+          className="flex max-h-[90dvh] flex-col gap-0 overflow-clip p-0 sm:max-w-lg"
         >
           <DialogHeader className="shrink-0 px-4 pt-6 pb-2 pr-12 sm:pl-6">
             <DialogTitle>{title}</DialogTitle>

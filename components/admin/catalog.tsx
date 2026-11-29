@@ -11,7 +11,7 @@ import {
   californiaInput,
   type Row,
 } from "@/lib/admin/format";
-import { PageHeading, Panel } from "./shared";
+import { PageHeading, TablePanel } from "./shared";
 import { DataTable, type Column } from "./data-table";
 import { OperationDialog } from "./operation-dialog";
 import { InputGroup, InputGroupInput } from "@/components/ui/input-group";
@@ -39,8 +39,8 @@ export function productInitial(p: Row) {
     p_id: p.id,
     unit_cost_cents: dollars(p.unit_cost_cents),
     supplement_cents: dollars(p.supplement_cents),
-    ingredients: Array.isArray(p.ingredients) ? p.ingredients.join(", ") : "",
-    allergens: Array.isArray(p.allergens) ? p.allergens.join(", ") : "",
+    ingredients: Array.isArray(p.ingredients) ? p.ingredients : [],
+    allergens: Array.isArray(p.allergens) ? p.allergens : [],
     archived_at: p.archived_at ? localDatetime(text(p.archived_at)) : "",
   };
 }
@@ -96,7 +96,7 @@ export function Catalog({ data }: { data: AdminData }) {
       />
       {isProduct ? (
         <>
-          <Panel
+          <TablePanel
             title="Products"
             description="Deactivating a product removes it from new selections without touching history."
           >
@@ -107,7 +107,7 @@ export function Catalog({ data }: { data: AdminData }) {
                   categories.find((c) => c.id === p.category_id)?.name ?? "—",
               }))}
               columns={[
-                { key: "name", label: "Product" },
+                { key: "name", label: "Product", kind: "product" },
                 { key: "sku", label: "SKU" },
                 { key: "category_name", label: "Category" },
                 { key: "unit_cost_cents", label: "Unit cost", kind: "money" },
@@ -128,8 +128,8 @@ export function Catalog({ data }: { data: AdminData }) {
                 />
               )}
             />
-          </Panel>
-          <Panel
+          </TablePanel>
+          <TablePanel
             title="Categories"
             description="Organize products and control their display order."
           >
@@ -153,7 +153,7 @@ export function Catalog({ data }: { data: AdminData }) {
                 />
               )}
             />
-          </Panel>
+          </TablePanel>
         </>
       ) : (
         <>
@@ -195,7 +195,7 @@ export function Catalog({ data }: { data: AdminData }) {
                             size={32}
                             className="text-primary"
                           />
-                          <span className="text-3xl font-semibold tracking-tight">
+                          <span className="text-3xl font-medium tracking-tight">
                             {money(c.base_price_cents)}
                           </span>
                           <span className="text-sm text-muted-foreground">

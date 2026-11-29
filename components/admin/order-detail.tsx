@@ -11,7 +11,7 @@ import {
   businessDate,
   type Row,
 } from "@/lib/admin/format";
-import { PageHeading, Panel, Metric } from "./shared";
+import { PageHeading, Panel, TablePanel, Metric } from "./shared";
 import { OperationDialog } from "./operation-dialog";
 import { DataTable, StatusBadge } from "./data-table";
 import { Button } from "@/components/ui/button";
@@ -29,6 +29,7 @@ import { toast } from "@/components/ui/toast";
 export function OrderDetail({ order: o }: { order: Row }) {
   const customer = record(o.customer);
   const token = record(o.tracking);
+  const refundPolicy = record(o.refund_policy);
   const active = ["awaiting_payment", "payment_review", "confirmed"].includes(
     text(o.status),
   );
@@ -241,7 +242,22 @@ export function OrderDetail({ order: o }: { order: Row }) {
           </div>
         </Panel>
       </div>
-      <Panel
+      {!active &&
+        number(o.received_cents) > 0 &&
+        Object.keys(refundPolicy).length > 0 && (
+          <Alert>
+            <AlertTitle>Cancellation & refund review</AlertTitle>
+            <AlertDescription>
+              {refundPolicy.manual_review
+                ? "An owner must review and explain this refund before it can be recorded."
+                : `Standard refundable amount remaining: ${money(refundPolicy.remaining_cents)}. Overpayments remain refundable.`}{" "}
+              Cancellation does not send money. Record a refund only after it
+              has been completed outside Churru; exceptions require owner
+              approval and a specific reason.
+            </AlertDescription>
+          </Alert>
+        )}
+      <TablePanel
         title="Payment records"
         description="Verified receipts are immutable. Corrections and refunds are separate audited actions."
         actions={
@@ -275,7 +291,13 @@ export function OrderDetail({ order: o }: { order: Row }) {
             {number(o.net_received_cents) > 0 && (
               <OperationDialog
                 operation="refund"
-                initial={{ p_order: o.id }}
+                initial={{
+                  p_order: o.id,
+                  p_amount_cents:
+                    number(refundPolicy.remaining_cents) > 0
+                      ? dollars(refundPolicy.remaining_cents)
+                      : "",
+                }}
                 label="Record refund"
               />
             )}
@@ -331,8 +353,8 @@ export function OrderDetail({ order: o }: { order: Row }) {
             ]}
           />
         </div>
-      </Panel>
-      <Panel
+      </TablePanel>
+      <TablePanel
         title="Issues & follow-up"
         actions={
           <OperationDialog
@@ -361,7 +383,7 @@ export function OrderDetail({ order: o }: { order: Row }) {
             ) : null
           }
         />
-      </Panel>
+      </TablePanel>
       <Panel
         title="Order timeline"
         description="Customer-facing and internal lifecycle events."

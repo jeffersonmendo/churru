@@ -6,13 +6,19 @@ import {
   useEffect,
   type ReactNode,
 } from "react";
-import { useRouter } from "next/navigation";
 import { executeOperation } from "@/app/admin/actions";
 import { operationSpec, type Operation } from "@/lib/admin/operations";
 import { businessDate, record, rows, text, type Row } from "@/lib/admin/format";
 import { FormField } from "./controls";
 import { CompositeFields } from "./composite-fields";
-import { FieldGroup, FieldError } from "@/components/ui/field";
+import { ImageUpload } from "./image-upload";
+import { uploadImage } from "@/lib/admin/upload-image";
+import {
+  FieldGroup,
+  FieldSet,
+  FieldLegend,
+  FieldDescription,
+} from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import {
@@ -20,8 +26,12 @@ import {
   FormOverlayBody,
   FormOverlayFooter,
 } from "./form-overlay";
-import { formSteps, usesSheet } from "@/lib/admin/form-steps";
-import { validateOperation } from "@/lib/admin/validation";
+import {
+  visibleFields,
+  usesSheet,
+  operationPrerequisite,
+} from "@/lib/admin/form-layout";
+import { validateOperation, operationFeedback } from "@/lib/admin/validation";
 import {
   AlertDialog,
   AlertDialogContent,
@@ -33,6 +43,12 @@ import {
   AlertDialogCancel,
 } from "@/components/ui/alert-dialog";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
+import { HugeiconsIcon } from "@hugeicons/react";
+import {
+  CheckmarkCircle02Icon,
+  Cancel01Icon,
+} from "@hugeicons/core-free-icons";
+import { operationIcon } from "./select-icons";
 import { toast } from "@/components/ui/toast";
 export function OperationDialog({
   operation,
@@ -59,7 +75,7 @@ export function OperationDialog({
       initial={initial}
       configuration={configuration}
       components={components}
-      onSuccess={() => setOpen(false)}
+      onClose={() => setOpen(false)}
       onPendingChange={setSaving}
     />
   );
@@ -71,7 +87,16 @@ export function OperationDialog({
       long={usesSheet(operation, initial)}
       title={spec.title}
       description={spec.description}
-      trigger={<Button variant={variant}>{label ?? spec.title}</Button>}
+      trigger={
+        <Button variant={variant}>
+          <HugeiconsIcon
+            icon={operationIcon(operation)}
+            data-icon="inline-start"
+            aria-hidden="true"
+          />
+          {label ?? spec.title}
+        </Button>
+      }
     >
       {open && content}
     </FormOverlay>
@@ -83,17 +108,16 @@ function OperationForm({
   initial,
   configuration,
   components,
-  onSuccess,
+  onClose,
   onPendingChange,
 }: {
   operation: Operation;
   initial: Record<string, unknown>;
   configuration: Row;
   components: Row[];
-  onSuccess: () => void;
+  onClose: () => void;
   onPendingChange: (value: boolean) => void;
 }) {
-  const router = useRouter();
   const spec = operationSpec(operation);
   const [values, setValues] = useState<Record<string, unknown>>(() =>
     Object.fromEntries(
@@ -101,83 +125,123 @@ function OperationForm({
         field.key,
         initial[field.key] ??
           field.default ??
-          (field.key === "p_id"
-            ? crypto.randomUUID()
-            : field.kind === "date"
-              ? field.required
-                ? businessDate()
-                : ""
-              : [
-                    "groups",
-                    "consumables",
-                    "purchase-items",
-                    "hours",
-                    "exceptions",
-                  ].includes(field.kind ?? "")
-                ? []
-                : field.kind === "boolean"
-                  ? false
-                  : ""),
+          (field.kind === "date"
+            ? field.required
+              ? businessDate()
+              : ""
+            : [
+                  "tags",
+                  "groups",
+                  "consumables",
+                  "purchase-items",
+                  "hours",
+                  "exceptions",
+                ].includes(field.kind ?? "")
+              ? []
+              : field.kind === "boolean"
+                ? false
+                : ""),
       ]),
     ),
   );
   const [key, setKey] = useState(() => crypto.randomUUID());
+  const [imageFiles, setImageFiles] = useState<Record<string, File | null>>({});
+  const uploadedImages = useRef<Record<string, { file: File; url: string }>>(
+    {},
+  );
   const [busy, startTransition] = useTransition();
-  const [error, setError] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [validationAttempt, setValidationAttempt] = useState(0);
+  const focusedAttempt = useRef(0);
+  const showError = (description: string) =>
+    toast.add({ type: "error", title: "Unable to save", description });
   const [warning, setWarning] = useState<Row[]>([]);
   const [confirm, setConfirm] = useState(false);
-  const steps = formSteps(operation, initial);
-  const [step, setStep] = useState(0);
-  const current = Math.min(step, steps.length - 1);
-  const stepStatus = useRef<HTMLParagraphElement>(null);
+  const fields = visibleFields(operation, initial);
+  const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
-    stepStatus.current?.focus({ preventScroll: true });
-    stepStatus.current
-      ?.closest('[data-slot="form-overlay-body"]')
-      ?.scrollTo({ top: 0 });
-  }, [current]);
-  const next = () => {
-    const result = validateOperation(operation, values);
-    const issues = result.success
-      ? []
-      : result.error.issues.filter((issue) =>
-          steps[current].fields.some((f) => f.key === issue.path[0]),
-        );
-    if (issues.length) {
-      setErrors(
-        Object.fromEntries(issues.map((i) => [String(i.path[0]), i.message])),
-      );
+    if (
+      busy ||
+      !validationAttempt ||
+      focusedAttempt.current === validationAttempt ||
+      !Object.keys(errors).length
+    )
       return;
-    }
-    setError("");
-    setStep(current + 1);
-  };
+    const frame = requestAnimationFrame(() => {
+      const invalid = form.current?.querySelector<HTMLElement>(
+        '[data-field-path][aria-invalid="true"]',
+      );
+      focusedAttempt.current = validationAttempt;
+      (
+        invalid?.querySelector<HTMLElement>('[contenteditable="true"]') ??
+        invalid
+      )?.focus();
+      invalid?.scrollIntoView({ block: "center" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [errors, busy, validationAttempt]);
   const change = (field: string, value: unknown) => {
-    setValues((v) => ({ ...v, [field]: value }));
+    const next = { ...values, [field]: value };
+    setValues(next);
     setKey(crypto.randomUUID());
-    setErrors((v) => ({ ...v, [field]: "" }));
+    // After a failed submission, keep the edited field's errors accurate while fixing it.
+    setErrors((previous) => {
+      const belongs = (key: string) =>
+        key === field || key.startsWith(`${field}.`);
+      if (!Object.keys(previous).some(belongs)) return previous;
+      const parsed = validateOperation(operation, next);
+      const updated = parsed.success
+        ? {}
+        : operationFeedback(operation, parsed.error.issues).fields;
+      return Object.fromEntries([
+        ...Object.entries(previous).filter(([key]) => !belongs(key)),
+        ...Object.entries(updated).filter(([key]) => belongs(key)),
+      ]);
+    });
   };
   const run = () =>
     startTransition(async () => {
       onPendingChange(true);
-      setError("");
       setErrors({});
       try {
-        const result = await executeOperation(operation, key, values);
+        const input = { ...values };
+        for (const field of spec.fields) {
+          const file = imageFiles[field.key];
+          if (field.kind !== "image" || !file) continue;
+          try {
+            if (!field.image)
+              throw new Error(
+                "Image storage is not configured for this field.",
+              );
+            if (uploadedImages.current[field.key]?.file !== file) {
+              const url = await uploadImage(file, field.image.bucket);
+              uploadedImages.current[field.key] = { file, url };
+            }
+            // Reuse each uploaded URL on RPC retries, preserving command idempotency.
+            input[field.key] = uploadedImages.current[field.key].url;
+          } catch (error) {
+            const message =
+              error instanceof Error
+                ? error.message
+                : "Unable to upload the image. Retry before saving.";
+            setErrors({ [field.key]: message });
+            setValidationAttempt((attempt) => attempt + 1);
+            showError(message);
+            return;
+          }
+        }
+        const result = await executeOperation(operation, key, input);
         if (!result.ok) {
-          setError(result.error ?? "Unable to save.");
+          if (result.error) showError(result.error);
+          else if (!result.errors) showError("Unable to save.");
           setErrors(result.errors ?? {});
-          const failed = steps.findIndex((s) =>
-            s.fields.some((f) => result.errors?.[f.key]),
-          );
-          if (failed >= 0) setStep(failed);
+          if (result.errors) setValidationAttempt((attempt) => attempt + 1);
           return;
         }
         const data = record(result.data);
         if (data.requires_duplicate_review) {
           setWarning(rows(data.matches));
-          setError(
+          showError(
             "Matching bank transfers exist. Check the bank before acknowledging a legitimate separate transfer.",
           );
           return;
@@ -187,10 +251,9 @@ function OperationForm({
           title: "Changes saved",
           description: "The workspace now reflects the updated operation.",
         });
-        router.refresh();
-        onSuccess();
+        onClose();
       } catch {
-        setError(
+        showError(
           "Connection interrupted. Retry without changing the form to reuse the same request key.",
         );
       } finally {
@@ -201,41 +264,84 @@ function OperationForm({
   return (
     <>
       <form
+        ref={form}
+        noValidate
         onSubmit={(e) => {
           e.preventDefault();
-          if (current < steps.length - 1) {
-            next();
+          const prerequisite = operationPrerequisite(
+            operation,
+            configuration,
+            components,
+          );
+          const parsed = validateOperation(operation, values);
+          if (!parsed.success) {
+            const feedback = operationFeedback(operation, parsed.error.issues);
+            const fields = Object.fromEntries(
+              Object.entries(feedback.fields).filter(([path]) => {
+                const field = spec.fields.find(
+                  (field) => field.key === path.split(".")[0],
+                );
+                return (
+                  !field?.source || rows(configuration[field.source]).length > 0
+                );
+              }),
+            );
+            setErrors(fields);
+            if (Object.keys(fields).length) {
+              setValidationAttempt((attempt) => attempt + 1);
+              return;
+            }
+            if (prerequisite) showError(prerequisite);
+            else if (feedback.workflow.length) showError(feedback.workflow[0]);
             return;
           }
+          if (prerequisite) {
+            showError(prerequisite);
+            return;
+          }
+          setErrors({});
           if (spec.confirm) setConfirm(true);
           else run();
         }}
-        className="flex min-h-0 flex-1 flex-col overflow-hidden"
+        className="flex min-h-0 flex-1 flex-col overflow-clip"
       >
         <FormOverlayBody>
-          <fieldset disabled={busy} className="flex min-w-0 flex-col gap-6">
-            {steps.length > 1 && (
-              <p
-                ref={stepStatus}
-                tabIndex={-1}
-                className="sr-only"
-                aria-live="polite"
-                data-slot="form-step-status"
-              >
-                Step {current + 1} of {steps.length}: {steps[current].title}
-              </p>
+          <FieldSet disabled={busy} className="@container/field-group">
+            <FieldLegend className="sr-only">{spec.title}</FieldLegend>
+            {Object.keys(errors).length > 0 && (
+              <FieldDescription role="status" aria-live="polite">
+                Review the highlighted fields. Your changes have not been saved.
+              </FieldDescription>
             )}
             {operation === "advance" && Boolean(initial.p_target) && (
               <p className="text-sm">
                 Next stage: <strong>{String(initial.p_target)}</strong>
               </p>
             )}
-            <FieldGroup>
-              {steps[current].fields.map((field) => {
+            <FieldGroup className="@md/field-group:grid @md/field-group:grid-cols-2">
+              {fields.map((field) => {
+                if (field.kind === "image")
+                  return (
+                    <ImageUpload
+                      key={field.key}
+                      spec={field}
+                      value={String(values[field.key] ?? "")}
+                      onChange={(file) => {
+                        setImageFiles((previous) => ({
+                          ...previous,
+                          [field.key]: file,
+                        }));
+                        delete uploadedImages.current[field.key];
+                        change(field.key, file ? values[field.key] : "");
+                      }}
+                      error={errors[field.key]}
+                      disabled={busy}
+                    />
+                  );
                 const options = field.source
-                  ? rows(configuration[field.source]).map((r) => ({
-                      value: text(r.id),
-                      label: text(r.name),
+                  ? rows(configuration[field.source]).map((row) => ({
+                      value: text(row.id),
+                      label: text(row.name),
                     }))
                   : undefined;
                 if (
@@ -248,25 +354,33 @@ function OperationForm({
                   ].includes(field.kind ?? "")
                 )
                   return (
-                    <div key={field.key}>
-                      <CompositeFields
-                        operation={operation}
-                        kind={field.kind!}
-                        value={values[field.key]}
-                        onChange={(value) => change(field.key, value)}
-                        products={products}
-                        components={components}
-                      />
-                      {errors[field.key] && (
-                        <FieldError>{errors[field.key]}</FieldError>
-                      )}
-                    </div>
+                    <CompositeFields
+                      key={field.key}
+                      operation={operation}
+                      kind={field.kind!}
+                      name={field.key}
+                      label={field.label}
+                      description={field.help}
+                      errors={errors}
+                      validationAttempt={validationAttempt}
+                      value={values[field.key]}
+                      onChange={(value) => change(field.key, value)}
+                      products={products}
+                      components={components}
+                    />
                   );
                 return (
                   <FormField
                     key={field.key}
                     spec={field}
                     value={values[field.key]}
+                    className={
+                      ["textarea", "reason", "boolean", "url", "tags"].includes(
+                        field.kind ?? "",
+                      )
+                        ? "@md/field-group:col-span-2"
+                        : undefined
+                    }
                     onChange={(value) => change(field.key, value)}
                     options={options}
                     error={errors[field.key]}
@@ -289,32 +403,33 @@ function OperationForm({
                 </AlertDescription>
               </Alert>
             )}
-            {error && (
-              <Alert variant="destructive">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            )}
-          </fieldset>
+          </FieldSet>
         </FormOverlayBody>
         <FormOverlayFooter>
           <Button
             type="button"
             variant="outline"
-            disabled={busy || current === 0}
-            onClick={() => {
-              setError("");
-              setStep(current - 1);
-            }}
+            disabled={busy}
+            onClick={onClose}
           >
-            Back
+            <HugeiconsIcon
+              icon={Cancel01Icon}
+              data-icon="inline-start"
+              aria-hidden="true"
+            />
+            Cancel
           </Button>
           <Button type="submit" disabled={busy}>
-            {busy && <Spinner data-icon="inline-start" />}
-            {current < steps.length - 1
-              ? "Next"
-              : busy
-                ? "Saving…"
-                : "Save changes"}
+            {busy ? (
+              <Spinner data-icon="inline-start" />
+            ) : (
+              <HugeiconsIcon
+                icon={CheckmarkCircle02Icon}
+                data-icon="inline-start"
+                aria-hidden="true"
+              />
+            )}
+            {busy ? "Saving…" : "Save changes"}
           </Button>
         </FormOverlayFooter>
       </form>

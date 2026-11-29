@@ -10,25 +10,27 @@ import {
   money,
   type Row,
 } from "@/lib/admin/format";
-import { Choice } from "./controls";
+import { Choice, FormField } from "./controls";
 import {
   FormOverlay,
   FormOverlayBody,
   FormOverlayFooter,
 } from "./form-overlay";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { PhoneInput } from "./phone-input";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { Add01Icon } from "@hugeicons/core-free-icons";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Field,
   FieldGroup,
   FieldLabel,
   FieldDescription,
+  FieldError,
   FieldSet,
   FieldLegend,
 } from "@/components/ui/field";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "@/components/ui/toast";
@@ -48,8 +50,17 @@ export function ManualOrder({ configuration }: { configuration: Row }) {
       pending={saving}
       long
       title="New manual order"
-      description="Build the order in steps. The same pricing, inventory, and payment rules apply."
-      trigger={<Button>New manual order</Button>}
+      description="Enter the customer and combo selections together, then review the exact quote before creating the order."
+      trigger={
+        <Button>
+          <HugeiconsIcon
+            icon={Add01Icon}
+            data-icon="inline-start"
+            aria-hidden="true"
+          />
+          New manual order
+        </Button>
+      }
     >
       {open && (
         <Composer
@@ -130,21 +141,18 @@ function ComboLineEditor({
               }}
             />
           </Field>
-          <Field>
-            <FieldLabel htmlFor={`quantity-${line.id}`}>
-              Number of identical combos
-            </FieldLabel>
-            <Input
-              id={`quantity-${line.id}`}
-              type="number"
-              min={1}
-              max={50}
-              value={line.quantity}
-              onChange={(e) =>
-                onChange({ ...line, quantity: Number(e.target.value) })
-              }
-            />
-          </Field>
+          <FormField
+            spec={{
+              key: "quantity",
+              label: "Number of identical combos",
+              kind: "integer",
+              required: true,
+              min: 1,
+              max: 50,
+            }}
+            value={line.quantity}
+            onChange={(value) => onChange({ ...line, quantity: Number(value) })}
+          />
           {groups.length > 0 && (
             <Button
               type="button"
@@ -270,7 +278,20 @@ function Composer({
   const [method, setMethod] = useState(text(methods[0]?.code, ""));
   const [quote, setQuote] = useState<Row>({});
   const [approved, setApproved] = useState(false);
-  const [error, setError] = useState("");
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (Object.keys(errors).length)
+      form.current
+        ?.querySelector<HTMLElement>('[aria-invalid="true"]')
+        ?.focus();
+  }, [errors]);
+  const showError = (description: string) =>
+    toast.add({
+      type: "error",
+      title: "Unable to complete the order",
+      description,
+    });
   const [pending, startTransition] = useTransition();
   const [key, setKey] = useState(() => crypto.randomUUID());
   const [phase, setPhase] = useState(0);
@@ -293,7 +314,6 @@ function Composer({
     setQuote({});
     setApproved(false);
     setKey(crypto.randomUUID());
-    setError("");
   };
   const items = () =>
     lines.map((line) => ({
@@ -312,24 +332,24 @@ function Composer({
     startTransition(async () => {
       setApproved(false);
       setQuote({});
-      setError("");
       try {
         const result = await quoteManualOrder(items());
         if (!result.ok) {
-          setError(result.error ?? "Complete every combo and selection group.");
+          showError(
+            result.error ?? "Complete every combo and selection group.",
+          );
           return;
         }
         setQuote(record(result.data));
         setReviewPage(0);
-        setPhase(2);
+        setPhase(1);
       } catch {
-        setError("Unable to load a current quote. Try again.");
+        showError("Unable to load a current quote. Try again.");
       }
     });
   const save = () =>
     startTransition(async () => {
       onPendingChange(true);
-      setError("");
       try {
         const result = await createManualOrder(key, {
           p_phone: phone,
@@ -339,11 +359,11 @@ function Composer({
           p_tracking_token: token,
         });
         if (!result.ok) {
-          setError(result.error ?? "Unable to create the order.");
+          showError(result.error ?? "Unable to create the order.");
           if (result.error?.includes("Quote changed")) {
             setApproved(false);
             setQuote({});
-            setPhase(1);
+            setPhase(0);
           }
           return;
         }
@@ -354,10 +374,9 @@ function Composer({
             "Cash requires acceptance. Zelle still requires bank verification.",
         });
         router.push(`/admin/orders/${text(record(result.data).order_id)}`);
-        router.refresh();
         onComplete();
       } catch {
-        setError(
+        showError(
           "Connection interrupted. Retry this unchanged order to reuse the same request key.",
         );
       } finally {
@@ -369,21 +388,39 @@ function Composer({
   const quoteItems = rows(quote.items);
   return (
     <form
+      ref={form}
+      noValidate
       onSubmit={(e) => {
         e.preventDefault();
         if (phase === 0) {
-          if (!/^\+[1-9][0-9]{7,14}$/.test(phone) || !method) {
-            setError(
-              "Enter an international phone number and choose a payment method.",
+          const nextErrors: Record<string, string> = {};
+          if (!/^\+[1-9][0-9]{7,14}$/.test(phone))
+            nextErrors.phone =
+              "Enter a valid phone number for the selected country.";
+          if (methods.length && !method)
+            nextErrors.method = "Choose an enabled payment method.";
+          setErrors(nextErrors);
+          if (Object.keys(nextErrors).length) return;
+          if (!lines.length) {
+            showError("Add at least one combo and complete its selections.");
+            return;
+          }
+          if (!methods.length) {
+            showError(
+              "Enable a payment method in Settings before creating an order.",
             );
             return;
           }
-          setError("");
-          setPhase(1);
-        } else if (phase === 1) review();
-        else if (approved) save();
+          if (!combos.length) {
+            showError(
+              "Activate a complete combo in Combos before creating an order.",
+            );
+            return;
+          }
+          review();
+        } else if (approved) save();
       }}
-      className="flex min-h-0 flex-1 flex-col overflow-hidden"
+      className="flex min-h-0 flex-1 flex-col overflow-clip"
     >
       <FormOverlayBody>
         <fieldset disabled={pending} className="flex min-w-0 flex-col gap-5">
@@ -394,37 +431,49 @@ function Composer({
             aria-live="polite"
             data-slot="form-step-status"
           >
-            Step {phase + 1} of 3:{" "}
-            {
-              ["Customer & payment", "Build the order", "Review & approval"][
-                phase
-              ]
-            }
+            Step {phase + 1} of 2:{" "}
+            {["Order details", "Review & approval"][phase]}
           </p>
           {phase === 0 && (
             <FieldGroup>
-              <Field>
+              <Field data-invalid={!!errors.phone}>
                 <FieldLabel htmlFor="manual-phone">WhatsApp phone</FieldLabel>
-                <Input
+                <PhoneInput
                   id="manual-phone"
+                  name="p_phone"
+                  aria-invalid={!!errors.phone}
+                  aria-describedby={`manual-phone-help${errors.phone ? " manual-phone-error" : ""}`}
                   value={phone}
-                  onChange={(e) => {
-                    setPhone(e.target.value);
+                  onChange={(value) => {
+                    setPhone(value);
+                    if (errors.phone && /^\+[1-9][0-9]{7,14}$/.test(value))
+                      setErrors(({ phone: _phone, ...remaining }) => remaining);
                     changed();
                   }}
-                  placeholder="+15551234567"
-                  autoComplete="tel"
                   required
                 />
-                <FieldDescription>
-                  Include + and the country code.
+                <FieldDescription id="manual-phone-help">
+                  Choose the country code, then enter the national phone number.
+                  You can also paste a full international number.
                 </FieldDescription>
+                {errors.phone && (
+                  <FieldError id="manual-phone-error">
+                    {errors.phone}
+                  </FieldError>
+                )}
               </Field>
               <FieldSet>
-                <FieldLegend variant="label" className="sr-only">
+                <FieldLegend id="manual-method-label" variant="label">
                   Payment method
                 </FieldLegend>
+                <FieldDescription id="manual-method-help">
+                  Cash is collected at pickup; Zelle requires verification
+                  against actual received funds.
+                </FieldDescription>
                 <RadioGroup
+                  aria-labelledby="manual-method-label"
+                  aria-invalid={!!errors.method}
+                  aria-describedby={`manual-method-help${errors.method ? " manual-method-error" : ""}`}
                   value={method}
                   onValueChange={(value) => {
                     setMethod(value);
@@ -443,11 +492,13 @@ function Composer({
                     </Field>
                   ))}
                 </RadioGroup>
+                {errors.method && (
+                  <FieldError id="manual-method-error">
+                    {errors.method}
+                  </FieldError>
+                )}
               </FieldSet>
-            </FieldGroup>
-          )}
-          {phase === 1 && (
-            <FieldGroup>
+
               {lines.length > 0 && (
                 <Field>
                   <FieldLabel>
@@ -517,7 +568,7 @@ function Composer({
               </FieldDescription>
             </FieldGroup>
           )}
-          {phase === 2 && (
+          {phase === 1 && (
             <FieldGroup>
               <p className="text-sm">
                 {phone} · {method.toUpperCase()}
@@ -580,48 +631,29 @@ function Composer({
               </Field>
             </FieldGroup>
           )}
-          {(!combos.length || !methods.length) && (
-            <Alert>
-              <AlertDescription>
-                Activate a complete combo and configure a payment method before
-                creating an order.
-              </AlertDescription>
-            </Alert>
-          )}
-          {error && (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
         </fieldset>
       </FormOverlayBody>
       <FormOverlayFooter>
         <Button
           type="button"
           variant="outline"
-          disabled={pending || phase === 0}
+          disabled={pending}
           onClick={() => {
+            if (phase === 0) {
+              onComplete();
+              return;
+            }
             setApproved(false);
-            setError("");
-            setPhase(phase - 1);
+            setPhase(0);
           }}
         >
-          Back
+          {phase === 0 ? "Cancel" : "Back to order"}
         </Button>
-        <Button
-          type="submit"
-          disabled={
-            pending ||
-            (phase === 1 && !lines.length) ||
-            (phase === 2 && !approved)
-          }
-        >
+        <Button type="submit" disabled={pending || (phase === 1 && !approved)}>
           {pending && <Spinner data-icon="inline-start" />}
           {phase === 0
-            ? "Next"
-            : phase === 1
-              ? "Review current total"
-              : "Create order and reserve inventory"}
+            ? "Review current total"
+            : "Create order and reserve inventory"}
         </Button>
       </FormOverlayFooter>
     </form>

@@ -25,7 +25,7 @@ const cents = z
     }
   });
 const option = z.object({
-  product_id: z.uuid(),
+  product_id: z.guid("Choose a valid record."),
   supplement_cents: z.preprocess(
     (v) => (v === "" ? null : v),
     z
@@ -36,28 +36,31 @@ const option = z.object({
 });
 const group = z
   .object({
-    id: z.uuid(),
+    id: z.guid("Choose a valid record.").nullish(),
     name: z.string().trim().min(1).max(120),
     quantity: z.number().int().min(1).max(100),
     allow_repeats: z.boolean(),
     selection_mode: z.enum(["customer", "fixed"]),
     sort_order: z.number().int(),
-    options: z.array(option).min(1).max(100),
+    options: z
+      .array(option)
+      .min(1, "Choose at least one product for this group.")
+      .max(100),
   })
-  .refine(
-    (g) => g.selection_mode !== "fixed" || g.options.length === 1,
-    "Fixed groups need exactly one option.",
-  );
+  .refine((g) => g.selection_mode !== "fixed" || g.options.length === 1, {
+    message: "Fixed groups need exactly one option.",
+    path: ["options"],
+  });
 export const manualItemsSchema = z
   .array(
     z.object({
-      combo_id: z.uuid(),
+      combo_id: z.guid("Choose a valid record."),
       quantity: z.number().int().min(1).max(50),
       selections: z
         .array(
           z.object({
-            group_id: z.uuid(),
-            product_id: z.uuid(),
+            group_id: z.guid("Choose a valid record."),
+            product_id: z.guid("Choose a valid record."),
             quantity: z.number().int().min(1).max(100),
           }),
         )
@@ -71,7 +74,7 @@ function fieldSchema(field: FieldSpec, operation: Operation): z.ZodType {
   switch (field.kind) {
     case "hidden":
     case "uuid":
-      schema = z.uuid();
+      schema = z.guid("Choose a valid record.");
       break;
     case "integer":
       schema = integer(field.min, field.max);
@@ -86,7 +89,7 @@ function fieldSchema(field: FieldSpec, operation: Operation): z.ZodType {
       schema = z.boolean();
       break;
     case "date":
-      schema = z.iso.date();
+      schema = z.iso.date("Enter a valid date.");
       break;
     case "datetime":
       schema = z.string().transform((value, ctx) => {
@@ -102,22 +105,33 @@ function fieldSchema(field: FieldSpec, operation: Operation): z.ZodType {
       });
       break;
     case "time":
-      schema = z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/);
+      schema = z
+        .string()
+        .regex(/^\d{2}:\d{2}(:\d{2})?$/, "Enter a time in HH:MM format.");
       break;
     case "email":
-      schema = z.email();
+      schema = z.email("Enter a valid email address.");
       break;
     case "url":
-      schema = z
-        .url()
-        .refine(
-          (v) => ["http:", "https:"].includes(new URL(v).protocol),
-          "Use an HTTP or HTTPS URL.",
-        );
+    case "image":
+      schema = z.url().refine((value) => {
+        // Refinements can also run after a failed URL check; never throw from validation.
+        try {
+          return ["http:", "https:"].includes(new URL(value).protocol);
+        } catch {
+          return false;
+        }
+      }, "Use an HTTP or HTTPS URL.");
+      break;
+    case "tags":
+      schema = z.array(z.string().trim().min(1).max(120)).max(100);
+      break;
+    case "reason":
+      schema = z.string().trim().max(500);
       break;
     case "select":
       schema = field.source
-        ? z.uuid()
+        ? z.guid("Choose a valid record.")
         : z
             .string()
             .refine(
@@ -126,13 +140,16 @@ function fieldSchema(field: FieldSpec, operation: Operation): z.ZodType {
             );
       break;
     case "groups":
-      schema = z.array(group).min(1).max(20);
+      schema = z
+        .array(group)
+        .min(1, "Add at least one selection group and choose its products.")
+        .max(20);
       break;
     case "consumables":
       schema = z
         .array(
           z.object({
-            product_id: z.uuid(),
+            product_id: z.guid("Choose a valid record."),
             quantity: z.number().int().min(1).max(100),
           }),
         )
@@ -144,21 +161,21 @@ function fieldSchema(field: FieldSpec, operation: Operation): z.ZodType {
           ? z
               .array(
                 z.object({
-                  component_id: z.uuid(),
+                  component_id: z.guid("Choose a valid record."),
                   quantity: z.number().int().min(1).max(100),
                 }),
               )
-              .min(1)
+              .min(1, "Add at least one order component to the batch.")
               .max(100)
           : z
               .array(
                 z.object({
-                  product_id: z.uuid(),
+                  product_id: z.guid("Choose a valid record."),
                   quantity: z.number().int().min(1).max(100000),
                   unit_cost_cents: cents,
                 }),
               )
-              .min(1)
+              .min(1, "Add at least one product to the purchase.")
               .max(100);
       break;
     case "hours":
@@ -180,7 +197,7 @@ function fieldSchema(field: FieldSpec, operation: Operation): z.ZodType {
             closed: z.boolean(),
             opens_at: z.string().nullable().optional(),
             closes_at: z.string().nullable().optional(),
-            reason: z.string().trim().min(1).max(500),
+            reason: z.string().trim().max(500).optional().default(""),
           }),
         )
         .max(366);
@@ -203,7 +220,80 @@ export function validateOperation(name: Operation, input: unknown) {
   const shape: Record<string, z.ZodType> = {};
   for (const field of operationSpec(name).fields)
     shape[field.key] = fieldSchema(field, name);
-  return z.object(shape).strict().safeParse(input);
+  return z
+    .object(shape)
+    .strict()
+    .superRefine((data, ctx) => {
+      if (
+        ((name === "refund" && data.p_policy_exception === true) ||
+          ((name === "cancel" ||
+            (name === "review" && data.p_action === "cancel")) &&
+            data.p_cause === "manual_review")) &&
+        !String(data.p_reason ?? "").trim()
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["p_reason"],
+          message: "Enter a specific reason for this decision.",
+        });
+      }
+      if (name === "review" && data.p_action === "cancel" && !data.p_cause) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["p_cause"],
+          message: "Choose a cancellation cause.",
+        });
+      }
+    })
+    .safeParse(input);
+}
+/** Keep validation actionable and retain the first failing row instead of overwriting it. */
+export function operationErrors(name: Operation, issues: z.core.$ZodIssue[]) {
+  const errors: Record<string, string> = {};
+  for (const issue of issues) {
+    const field = operationSpec(name).fields.find(
+      (field) => field.key === String(issue.path[0]),
+    );
+    const key =
+      field?.kind === "tags" ? String(issue.path[0]) : issue.path.join(".");
+    if (errors[key]) continue;
+    const label = field?.label ?? "Field";
+    const row =
+      typeof issue.path[1] === "number" ? `Item ${issue.path[1] + 1}: ` : "";
+    const nested = issue.path
+      .slice(2)
+      .filter((part) => typeof part === "string")
+      .join(" · ")
+      .replaceAll("_", " ");
+    let message = issue.message;
+    if (issue.code === "invalid_type") message = "Complete this field.";
+    if (issue.code === "invalid_union")
+      message = "Enter a valid number in the format described below the field.";
+    if (issue.code === "too_small" && issue.origin === "string")
+      message = "Enter a value.";
+    if (issue.code === "too_small" && issue.origin === "number")
+      message = `Enter a value of at least ${issue.minimum}.`;
+    if (issue.code === "too_big")
+      message = `Use no more than ${issue.maximum}${issue.origin === "string" ? " characters" : ""}.`;
+    errors[key] = `${label}: ${row}${nested ? `${nested}: ` : ""}${message}`;
+  }
+  return errors;
+}
+/** Missing collections are workflow prerequisites, not invalid individual inputs. */
+export function operationFeedback(name: Operation, issues: z.core.$ZodIssue[]) {
+  const workflow = issues.filter(
+    (issue) =>
+      issue.path.length === 1 &&
+      issue.code === "too_small" &&
+      issue.origin === "array",
+  );
+  return {
+    fields: operationErrors(
+      name,
+      issues.filter((issue) => !workflow.includes(issue)),
+    ),
+    workflow: workflow.map((issue) => issue.message),
+  };
 }
 export function rpcArguments(
   name: Operation,
@@ -211,9 +301,12 @@ export function rpcArguments(
   key: string,
 ) {
   const data = { ...values };
+  // Explicit null removes a saved image instead of silently omitting an optional field.
+  for (const field of operationSpec(name).fields)
+    if (field.kind === "image") data[field.key] = data[field.key] ?? null;
   const args: Record<string, unknown> = { p_key: key };
   if (name === "product" || name === "combo") {
-    args.p_id = data.p_id;
+    args.p_id = data.p_id ?? null;
     delete data.p_id;
     if (name === "combo") {
       args.p_groups = data.p_groups;
@@ -221,15 +314,10 @@ export function rpcArguments(
       delete data.p_groups;
       delete data.p_consumables;
     }
-    if (name === "product")
-      for (const k of ["ingredients", "allergens"])
-        data[k] =
-          typeof data[k] === "string"
-            ? (data[k] as string)
-                .split(",")
-                .map((s) => s.trim())
-                .filter(Boolean)
-            : [];
+    if (name === "product") {
+      for (const key of ["ingredients", "allergens"])
+        data[key] = Array.isArray(data[key]) ? data[key] : [];
+    }
     data.archived_at = data.archived_at ?? null;
     args.p_data = data;
   } else if (
@@ -239,7 +327,7 @@ export function rpcArguments(
     delete data.p_reason;
     args.p_patch = name === "brand" ? { public_content: data } : data;
   } else if (name === "supplier") {
-    args.p_id = data.p_id;
+    args.p_id = data.p_id ?? null;
     args.p_name = data.p_name;
     args.p_active = data.p_active;
     args.p_contact = {
@@ -248,6 +336,10 @@ export function rpcArguments(
       note: data.note ?? "",
     };
   } else Object.assign(args, data);
+  if (operationSpec(name).fields.some((field) => field.key === "p_id"))
+    args.p_id = values.p_id ?? null;
+  if (operationSpec(name).fields.some((field) => field.key === "p_reason"))
+    args.p_reason = values.p_reason ?? "";
   if (name === "paymentSettings")
     for (const k of ["p_recipient", "p_identifier", "p_instructions"])
       args[k] = data[k] ?? "";

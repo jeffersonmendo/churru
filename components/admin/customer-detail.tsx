@@ -8,7 +8,7 @@ import {
   dateTime,
   type Row,
 } from "@/lib/admin/format";
-import { PageHeading, Panel, Metric } from "./shared";
+import { PageHeading, Panel, TablePanel, Metric } from "./shared";
 import { DataTable } from "./data-table";
 import { Button } from "@/components/ui/button";
 import {
@@ -79,7 +79,7 @@ export function CustomerDetail({ customer: c }: { customer: Row }) {
           ))}
         </ItemGroup>
       </Panel>
-      <Panel title="Usual products">
+      <TablePanel title="Usual products">
         <DataTable
           data={rows(c.usual_products)}
           columns={[
@@ -87,8 +87,8 @@ export function CustomerDetail({ customer: c }: { customer: Row }) {
             { key: "units", label: "Historical units" },
           ]}
         />
-      </Panel>
-      <Panel
+      </TablePanel>
+      <TablePanel
         title="Recent order history"
         description="Up to 50 most recent orders."
       >
@@ -102,7 +102,7 @@ export function CustomerDetail({ customer: c }: { customer: Row }) {
             { key: "created_at", label: "Placed", kind: "date" },
           ]}
         />
-      </Panel>
+      </TablePanel>
     </>
   );
 }

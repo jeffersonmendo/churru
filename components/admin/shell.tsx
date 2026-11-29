@@ -21,6 +21,7 @@ import {
   Settings01Icon,
   Clock01Icon,
   RefreshIcon,
+  Menu01Icon,
 } from "@hugeicons/core-free-icons";
 import {
   SidebarProvider,
@@ -38,16 +39,18 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import {
   sections,
   sectionHref,
   canAccess,
+  homeFor,
   type StaffRole,
 } from "@/lib/admin/navigation";
 import { AccountMenu } from "./account-menu";
+import { CaliforniaClock } from "./california-clock";
+import { BusinessStatus } from "./business-status";
 import Image from "next/image";
 const icons = [
   DashboardSquare01Icon,
@@ -67,6 +70,22 @@ const icons = [
   Settings01Icon,
   Clock01Icon,
 ];
+function MobileMenuButton() {
+  const { openMobile, toggleSidebar } = useSidebar();
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      className="md:hidden"
+      aria-label="Toggle Sidebar"
+      aria-expanded={openMobile}
+      aria-haspopup="dialog"
+      onClick={toggleSidebar}
+    >
+      <HugeiconsIcon icon={Menu01Icon} strokeWidth={1.7} data-icon="inline-start" />
+    </Button>
+  );
+}
 function Navigation({ role }: { role: StaffRole }) {
   const path = usePathname();
   const { setOpenMobile, isMobile } = useSidebar();
@@ -119,10 +138,12 @@ export function AdminShell({
   children,
   email,
   role,
+  businessStatus,
 }: {
   children: React.ReactNode;
   email: string;
   role: StaffRole;
+  businessStatus: string | null;
 }) {
   const path = usePathname();
   const router = useRouter();
@@ -132,8 +153,9 @@ export function AdminShell({
       ? path === "/admin"
       : path.startsWith(sectionHref(s.key)),
   );
-  // Private RPC-backed server components are refreshed, never shared-cached.
+  // Refresh live operations only. Catalog/settings keep their navigation cache.
   useEffect(() => {
+    if (!["dashboard", "orders", "kitchen", "pickups", "payments", "inventory", "production", "notifications"].includes(section?.key ?? "")) return;
     const timer = setInterval(() => {
       if (
         document.visibilityState === "visible" &&
@@ -144,7 +166,7 @@ export function AdminShell({
         startTransition(() => router.refresh());
     }, 30000);
     return () => clearInterval(timer);
-  }, [router]);
+  }, [router, section?.key]);
   return (
     <SidebarProvider>
       <a
@@ -166,7 +188,7 @@ export function AdminShell({
                   priority
                 />
                 <span className="flex flex-col">
-                  <span className="text-lg font-semibold tracking-tight">
+                  <span className="text-lg font-medium tracking-tight">
                     churru.
                   </span>
                   <span className="text-xs text-muted-foreground">
@@ -187,20 +209,31 @@ export function AdminShell({
         </SidebarFooter>
       </Sidebar>
       <SidebarInset>
-        <header className="flex h-16 shrink-0 items-center justify-between gap-3 border-b px-4 md:px-7">
-          <div className="flex items-center gap-3">
+        <header className="sticky top-0 z-20 flex h-16 bg-background shrink-0 items-center justify-between gap-3 border-b px-4 md:px-7">
+          <Link
+            href={homeFor(role)}
+            className="flex items-center gap-2 md:hidden"
+            aria-label="Churru home"
+          >
+            <Image src="/logo.svg" alt="" width={32} height={32} />
+            <span className="text-lg tracking-tight">churru</span>
+          </Link>
+          <div className="hidden items-center gap-3 md:flex">
             <SidebarTrigger />
             <Separator orientation="vertical" className="h-5" />
             <span className="text-sm text-muted-foreground">Workspace</span>
             <span className="text-muted-foreground">/</span>
-            <span className="text-sm font-medium">
+            <span className="text-sm">
               {section?.name ?? "Details"}
             </span>
           </div>
-          <div className="flex items-center gap-3">
-            <Badge variant="outline" className="hidden sm:inline-flex">
-              California time
-            </Badge>
+          <div className="hidden items-center gap-3 md:flex">
+            <BusinessStatus
+              key={businessStatus}
+              initialStatus={businessStatus}
+              canManage={canAccess(role, "settings")}
+            />
+            <CaliforniaClock />
             <Button
               variant="ghost"
               size="icon"
@@ -215,6 +248,7 @@ export function AdminShell({
               />
             </Button>
           </div>
+          <MobileMenuButton />
         </header>
         <main
           id="admin-content"
@@ -222,10 +256,6 @@ export function AdminShell({
         >
           {children}
         </main>
-        <footer className="flex flex-wrap items-center justify-between gap-3 px-7 pb-5 text-xs text-muted-foreground">
-          <span>Made fresh. Managed simply.</span>
-          <span>Churru Workspace · USD · America/Los_Angeles</span>
-        </footer>
       </SidebarInset>
     </SidebarProvider>
   );

@@ -5,6 +5,8 @@ const nextConfig: NextConfig = {
   /* config options here */
   experimental: {
     agentFeedback: true,
+    // Browser-local navigation cache; never share authenticated RPC data.
+    staleTimes: { dynamic: 120, static: 120 },
   },
   cacheComponents: true,
   partialPrefetching: true,

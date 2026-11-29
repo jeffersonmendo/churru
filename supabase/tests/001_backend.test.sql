@@ -37,15 +37,17 @@ select throws_ok($$select api.admin_get_configuration()$$,'42501','Staff permiss
 select throws_ok($$select * from churru_private.customers$$,'42501',null,'Signed-in stranger cannot read customer data');
 reset role;
 
+\ir fixtures/catalog.inc
+
 -- Configure a complete TEST catalog, not a production sauce decision.
 insert into churru_private.products(id,category_id,sku,name,unit_cost_cents) values
  ('20000000-0000-0000-0000-000000000099','10000000-0000-0000-0000-000000000003','TEST-SAUCE','Test sauce',25);
 insert into churru_private.combo_options(group_id,product_id) values('40000000-0000-0000-0000-000000000003','20000000-0000-0000-0000-000000000099');
 update churru_private.products set unit_cost_cents=100 where sku like 'CH-%';
 update churru_private.products set unit_cost_cents=50 where sku like 'DR-%';
-update churru_private.combos set active=true;
+update churru_private.combos set active=(id='30000000-0000-0000-0000-000000000001');
 insert into churru_private.stock(product_id,on_hand) select id,1000 from churru_private.products on conflict(product_id) do update set on_hand=1000;
-update churru_private.business_settings set launch_ready=true,tax_rate_bps=0,operating_mode='open',max_wait_minutes=480;
+update churru_private.business_settings set launch_ready=true,tax_rate_bps=0,tax_inclusive=false,operating_mode='open',max_wait_minutes=480;
 insert into churru_private.business_hours(weekday,opens_at,closes_at) select d,'00:00','23:59:59.999999' from generate_series(0,6) d;
 update churru_private.payment_methods set enabled=true,recipient='Test business',identifier='test@example.test';
 
@@ -142,11 +144,11 @@ set local role authenticated;
 select pg_temp.owner_claims();
 select is(api.admin_record_payment('verify-duplicate-001',current_setting('test.duplicate_order')::uuid,1500,current_setting('test.duplicate_declaration')::uuid,' jane   DOE ',(now() at time zone 'America/Los_Angeles')::date)->>'requires_duplicate_review','true','Duplicate warning spans customers and normalizes payer spacing/case');
 select lives_ok($$select api.admin_record_payment('verify-duplicate-ack',current_setting('test.duplicate_order')::uuid,1500,current_setting('test.duplicate_declaration')::uuid,' jane   DOE ',(now() at time zone 'America/Los_Angeles')::date,null,true)$$,'Owner can accept a legitimate equal transfer');
-select lives_ok($$select api.admin_cancel_order('cancel-before-prep',current_setting('test.duplicate_order')::uuid,'Customer cancelled')$$,'Cancellation before preparation releases recoverable units');
-select lives_ok($$select api.admin_record_refund('refund-cancelled-001',current_setting('test.duplicate_order')::uuid,1500,'Cancelled paid order')$$,'Cancelled paid order can be refunded');
+select lives_ok($$select api.admin_cancel_order('cancel-before-prep',current_setting('test.duplicate_order')::uuid,'Customer cancelled',false,'customer_request')$$,'Cancellation before preparation releases recoverable units');
+select lives_ok($$select api.admin_record_refund('refund-cancelled-001',current_setting('test.duplicate_order')::uuid,1500,'Owner approved full refund before preparation',p_policy_exception=>true)$$,'Owner can explicitly approve a full refund exception before preparation');
 select throws_ok($$select api.admin_record_refund('refund-twice-001',current_setting('test.duplicate_order')::uuid,1,'Invalid second refund')$$,'P0001','Refund exceeds received funds','Refund cannot exceed funds actually received');
 select lives_ok($$select api.admin_advance_order('prepare-zelle-001',current_setting('test.zelle_order')::uuid,'preparing')$$,'Verified order starts preparation');
-select lives_ok($$select api.admin_cancel_order('cancel-after-prep',current_setting('test.zelle_order')::uuid,'Prepared food cannot be recovered',true)$$,'No-show after preparation records a loss');
+select lives_ok($$select api.admin_cancel_order('cancel-after-prep',current_setting('test.zelle_order')::uuid,'Prepared food cannot be recovered',true,'customer_request')$$,'No-show after preparation records a loss');
 reset role;
 select is((select count(*)::integer from churru_private.allocations where order_id=current_setting('test.zelle_order')::uuid and state='wasted'),3,'Prepared components become waste rather than available stock');
 select is((select count(*)::integer from churru_private.inventory_movements where order_id=current_setting('test.zelle_order')::uuid and kind='waste'),3,'Waste journal records each consumed tracked component');
