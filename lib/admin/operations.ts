@@ -1,3 +1,4 @@
+import { originalCopy, type Copy } from "@/i18n/copy";
 import { fieldHelp } from "./field-help";
 import type { ImageBucket } from "./images";
 import type { Database, Json } from "@/lib/database.types";
@@ -276,7 +277,17 @@ export const operations = {
     description:
       "Record what the customer reported. This does not verify the money or confirm the order.",
     rpc: "admin_record_zelle_declaration",
-    fields: [order, f("p_payer_name", "Reported payer name"), amount, reason],
+    fields: [
+      order,
+      f("p_payer_name", "Transfer sender", "text", {
+        help: "Uses the saved customer name. Change it only if someone else sent this transfer; the change applies to this transfer only.",
+      }),
+      {
+        ...amount,
+        label: "Transfer amount",
+        help: "Only change this amount if the customer transferred a different amount.",
+      },
+    ],
   },
   refund: {
     title: "Record completed refund",
@@ -440,24 +451,19 @@ export const operations = {
     roles: ["owner", "admin", "kitchen"],
     fields: [order, f("p_ready_at", "Expected ready time", "datetime"), reason],
   },
-  batch: {
-    title: "Start cooking batch",
+  customer: {
+    title: "Edit customer",
     description:
-      "Assign churro components from the kitchen queue. The server enforces capacity and prevents double assignment.",
-    rpc: "admin_start_batch",
-    roles: ["owner", "admin", "kitchen"],
+      "Update the customer name or block new orders. Existing orders and payment records are preserved.",
+    rpc: "admin_save_customer",
     fields: [
-      f("p_basket", "Basket number", "integer", { min: 1, default: 1 }),
-      f("p_items", "Batch components", "purchase-items"),
+      f("p_customer", "Customer", "hidden"),
+      f("p_name", "Customer name", "text", { required: false, max: 120 }),
+      f("p_blocked", "Block new orders", "boolean", {
+        default: false,
+        help: "Prevents new orders from this phone number. Existing orders are not cancelled.",
+      }),
     ],
-  },
-  completeBatch: {
-    title: "Complete batch",
-    description:
-      "Confirm cooking is complete. The basket then enters its recovery interval.",
-    rpc: "admin_complete_batch",
-    roles: ["owner", "admin", "kitchen"],
-    fields: [f("p_batch", "Batch ID", "hidden")],
   },
   manualCash: {
     title: "Accept manual cash order",
@@ -653,6 +659,29 @@ export const operations = {
   },
 } satisfies Record<string, OperationSpec>;
 export type Operation = keyof typeof operations;
-export function operationSpec(name: Operation): OperationSpec {
-  return operations[name];
+export function operationSpec(
+  name: Operation,
+  copy: Copy = originalCopy,
+): OperationSpec {
+  const spec: OperationSpec = operations[name];
+  if (copy === originalCopy) return spec;
+  return {
+    ...spec,
+    title: copy(spec.title),
+    description: copy(spec.description),
+    fields: spec.fields.map((field) => localizeField(field, copy)),
+  };
+}
+
+export function localizeField(field: FieldSpec, copy: Copy): FieldSpec {
+  return {
+    ...field,
+    label: copy(field.label),
+    help: field.help ? copy(field.help) : undefined,
+    placeholder: field.placeholder ? copy(field.placeholder) : undefined,
+    options: field.options?.map((option) => ({
+      ...option,
+      label: copy(option.label),
+    })),
+  };
 }

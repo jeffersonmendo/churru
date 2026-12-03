@@ -16,6 +16,9 @@ import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+const suite = process.argv[2] ?? "admin";
+if (!["admin", "service", "realtime"].includes(suite))
+  throw new Error("Unknown isolated browser test suite.");
 const projectId = `churru-e2e-${randomBytes(6).toString("hex")}`;
 await mkdir(join(root, ".e2e"), { recursive: true });
 const workdir = await mkdtemp(join(root, ".e2e", "run-"));
@@ -88,6 +91,8 @@ try {
     "components",
     "hooks",
     "lib",
+    "i18n",
+    "messages",
     "public",
     "proxy.ts",
     "tsconfig.json",
@@ -118,7 +123,9 @@ export default { ...config, turbopack: { ...config.turbopack, root: ${JSON.strin
     recursive: true,
   });
   const appPort = await freePort();
-  const origin = `http://127.0.0.1:${appPort}`;
+  // Next normalizes proxy rewrite URLs to localhost. Bind the same host so a
+  // locale rewrite stays internal instead of re-entering proxy over HTTP.
+  const origin = `http://localhost:${appPort}`;
   let config = await readFile(join(root, "supabase/config.toml"), "utf8");
   config = config.replace(/^project_id = .*$/m, `project_id = "${projectId}"`);
   // Allocate all configured ports, including URLs/redirects, away from working stacks.
@@ -173,48 +180,66 @@ export default { ...config, turbopack: { ...config.turbopack, root: ${JSON.strin
   // Do not inherit privileged service credentials from a developer shell.
   delete env.SUPABASE_SECRET_KEY;
   delete env.SUPABASE_SERVICE_ROLE_KEY;
-  const next = resolve(root, "node_modules/next/dist/bin/next");
-  // Exercise production navigation/cache semantics, not development/HMR invalidations.
-  await command(process.execPath, [next, "build", appDir], {
-    cwd: appDir,
-    env,
-  });
-  app = spawn(
-    process.execPath,
-    [
-      next,
-      "start",
-      appDir,
-      "--hostname",
-      "127.0.0.1",
-      "--port",
-      String(appPort),
-    ],
-    { cwd: appDir, env, stdio: "inherit" },
-  );
-  const deadline = Date.now() + 120000;
-  while (true) {
-    if (app.exitCode !== null || app.signalCode !== null)
-      throw new Error("Isolated app exited before becoming ready");
-    try {
-      const response = await fetch(origin + "/login", {
-        signal: AbortSignal.timeout(5000),
-      });
-      if (response.ok) break;
-    } catch {
-      /* Wait for the isolated app, never fall back to localhost:3000. */
+  if (suite === "realtime") {
+    await command(process.execPath, [join(root, "scripts/test-realtime.mjs")], {
+      cwd: root,
+      env,
+    });
+  } else {
+    const next = resolve(root, "node_modules/next/dist/bin/next");
+    // Exercise production navigation/cache semantics, not development/HMR invalidations.
+    await command(process.execPath, [next, "build", appDir], {
+      cwd: appDir,
+      env,
+    });
+    app = spawn(
+      process.execPath,
+      [
+        next,
+        "start",
+        appDir,
+        "--hostname",
+        "localhost",
+        "--port",
+        String(appPort),
+      ],
+      { cwd: appDir, env, stdio: "inherit" },
+    );
+    const deadline = Date.now() + 120000;
+    while (true) {
+      if (app.exitCode !== null || app.signalCode !== null)
+        throw new Error("Isolated app exited before becoming ready");
+      try {
+        const response = await fetch(origin + "/login", {
+          signal: AbortSignal.timeout(5000),
+        });
+        if (response.ok) break;
+      } catch {
+        /* Wait for the isolated app, never fall back to localhost:3000. */
+      }
+      if (Date.now() > deadline)
+        throw new Error("Isolated app did not become ready in 120 seconds");
+      await new Promise((resolve) => setTimeout(resolve, 500));
     }
-    if (Date.now() > deadline)
-      throw new Error("Isolated app did not become ready in 120 seconds");
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    test = spawn(
+      process.execPath,
+      [
+        join(
+          root,
+          suite === "service"
+            ? "scripts/test-service.mjs"
+            : "scripts/test-admin.mjs",
+        ),
+      ],
+      {
+        cwd: root,
+        env,
+        stdio: "inherit",
+      },
+    );
+    const [code] = await once(test, "exit");
+    process.exitCode = code ?? 1;
   }
-  test = spawn(process.execPath, [join(root, "scripts/test-admin.mjs")], {
-    cwd: root,
-    env,
-    stdio: "inherit",
-  });
-  const [code] = await once(test, "exit");
-  process.exitCode = code ?? 1;
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

@@ -37,15 +37,11 @@ select lives_ok($$select api.admin_record_purchase('purchase-001',current_settin
 select lives_ok($$select api.admin_record_expense('expense-001','gas','Test fuel',500,current_date)$$,'Operating expense is tracked separately from purchases');
 select lives_ok($$select api.admin_set_message_template('template-001','ready','Order {order_number} is ready. {tracking_url}')$$,'Transactional message template is editable');
 select throws_ok($$select api.admin_set_message_template('template-promotion-001','promotion','Buy more')$$,'P0001','Unsupported transactional event','Promotional templates are outside scope');
-select throws_ok($$select api.admin_start_batch('batch-overflow-001',1,jsonb_build_array(jsonb_build_object('component_id',current_setting('test.ops_component'),'quantity',5)))$$,'P0001','Basket capacity exceeded','Batch cannot exceed basket capacity');
-select set_config('test.batch',(api.admin_start_batch('batch-001',1,jsonb_build_array(jsonb_build_object('component_id',current_setting('test.ops_component'),'quantity',2)))->>'batch_id'),true);
-select throws_ok($$select api.admin_advance_order('pack-unfinished-001',current_setting('test.ops_order')::uuid,'packing')$$,'P0001','Complete all churro batches before packing','Batch-managed order cannot pack unfinished food');
-select throws_ok($$select api.admin_start_batch('batch-duplicate-001',2,jsonb_build_array(jsonb_build_object('component_id',current_setting('test.ops_component'),'quantity',1)))$$,'P0001','Component already assigned to a batch','Churro cannot be cooked in two batches');
-select lives_ok($$select api.admin_complete_batch('batch-complete-001',current_setting('test.batch')::uuid)$$,'Completed batch is recorded');
-select lives_ok($$select api.admin_advance_order('pack-finished-001',current_setting('test.ops_order')::uuid,'packing')$$,'Finished batch can proceed to packing');
+select lives_ok($$select api.admin_advance_order('prepare-direct-001',current_setting('test.ops_order')::uuid,'preparing')$$,'Order starts preparing without assigning baskets');
+select lives_ok($$select api.admin_advance_order('pack-direct-001',current_setting('test.ops_order')::uuid,'packing')$$,'Preparing order proceeds directly to packing');
 select lives_ok($$select api.admin_report_issue('report-issue-001',current_setting('test.ops_order')::uuid,'other','Test public message','Private operational note')$$,'Issues distinguish public message and private note');
 reset role;
-select is((select on_hand from churru_private.stock where product_id='20000000-0000-0000-0000-000000000001'),1018,'Only real production adds units; starting batch consumes once');
+select is((select on_hand from churru_private.stock where product_id='20000000-0000-0000-0000-000000000001'),1018,'Only real production adds units; starting preparation consumes once');
 select is((select product_name from churru_private.order_components where id=current_setting('test.ops_component')::uuid),'Cheese churro','Accepted product name remains historical');
 select is((select cost_cents from churru_private.orders where id=current_setting('test.ops_order')::uuid),300,'Accepted historical cost does not change with catalog cost');
 select ok(position('Private operational note' in api.get_order_tracking(repeat('o',43))::text)=0,'Tracking hides internal issue notes');

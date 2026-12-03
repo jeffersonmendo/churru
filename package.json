@@ -7,10 +7,13 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test:admin": "tsx --test tests/admin.test.ts tests/admin-e2e.test.mjs",
+    "test:admin": "tsx --test tests/admin.test.ts tests/admin-e2e.test.mjs tests/service.test.ts",
     "test:admin:e2e": "node scripts/run-admin-e2e.mjs",
+    "test:service:e2e": "node scripts/run-admin-e2e.mjs service",
+    "test:realtime:e2e": "node scripts/run-admin-e2e.mjs realtime",
     "test:setup": "python3 scripts/test_business_setup.py",
-    "admin:create-owner": "node scripts/create-owner.mjs"
+    "admin:create-owner": "node scripts/create-owner.mjs",
+    "test:i18n": "tsx --test tests/i18n.test.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -25,6 +28,7 @@
     "date-fns": "^4.4.0",
     "libphonenumber-js": "^1.13.17",
     "next": "16.4.6",
+    "next-intl": "^4.16.2",
     "react": "19.3.1",
     "react-aria-components": "^1.22.1",
     "react-day-picker": "^10.0.2",

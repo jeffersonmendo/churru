@@ -1,3 +1,4 @@
+import { originalCopy, type Copy } from "@/i18n/copy";
 import type { FieldSpec } from "./operations";
 
 const descriptions: Record<string, string> = {
@@ -84,7 +85,6 @@ const descriptions: Record<string, string> = {
   p_target: "Only the next valid kitchen stage can be applied.",
   p_ready_at:
     "A future estimated ready time. Significant changes notify the customer.",
-  p_basket: "Choose the physical basket number configured in kitchen capacity.",
   operating_mode:
     "Controls whether customers can place orders; opening also requires completed launch setup.",
   launch_ready:
@@ -96,8 +96,8 @@ const descriptions: Record<string, string> = {
   basket_count:
     "The number of physical baskets available for concurrent cooking.",
   basket_capacity:
-    "The safe number of churros that fit in one basket per batch.",
-  cook_seconds: "Measured cooking duration for a batch, in seconds.",
+    "The safe number of churros that fit in one basket at the same time.",
+  cook_seconds: "Measured cooking duration for churros, in seconds.",
   recovery_seconds:
     "Recovery time before a completed basket can be used again, in seconds.",
   pack_seconds: "Estimated time to pack an order, in seconds.",
@@ -160,8 +160,6 @@ const descriptions: Record<string, string> = {
     "Opening time. Split overnight service into separate dates or days.",
   closes_at: "Closing time; it must be later than the opening time.",
   product_id: "Choose an existing catalog product for this line.",
-  component_id:
-    "Choose a queued order component that has not already been assigned to another batch.",
 };
 
 export function fieldHelp(field: FieldSpec): string | undefined {
@@ -206,8 +204,11 @@ const placeholders: Record<string, string> = {
   p_provider_message_id: "Paste the verified provider message ID",
 };
 
-export function fieldPlaceholder(field: FieldSpec): string | undefined {
-  if (field.placeholder !== undefined) return field.placeholder;
+export function fieldPlaceholder(
+  field: FieldSpec,
+  copy: Copy = originalCopy,
+): string | undefined {
+  if (field.placeholder !== undefined) return copy(field.placeholder);
   if (
     [
       "boolean",
@@ -223,20 +224,22 @@ export function fieldPlaceholder(field: FieldSpec): string | undefined {
     ].includes(field.kind ?? "")
   )
     return undefined;
-  if (field.kind === "tags") return `Add ${field.label.toLowerCase()}…`;
-  if (field.kind === "reason") return "Choose a reason or write your own";
-  if (field.kind === "select") return `Choose ${field.label.toLowerCase()}`;
+  if (field.kind === "tags")
+    return copy("Add {v0}…", { v0: copy(field.label).toLowerCase() });
+  if (field.kind === "reason") return copy("Choose a reason or write your own");
+  if (field.kind === "select")
+    return copy("Choose {v0}", { v0: copy(field.label).toLowerCase() });
   if (field.kind === "integer")
     return field.key === "p_delta"
-      ? "e.g. 10 or -2"
+      ? copy("e.g. 10 or -2")
       : String(Math.max(1, field.min ?? 1));
   if (field.kind === "money") return "0.00";
-  if (field.kind === "percent") return "e.g. 8.75";
-  if (field.kind === "uuid") return "Paste an existing record ID";
-  return (
+  if (field.kind === "percent") return copy("e.g. 8.75");
+  if (field.kind === "uuid") return copy("Paste an existing record ID");
+  return copy(
     placeholders[field.key] ??
-    (field.kind === "textarea"
-      ? "Add relevant details…"
-      : `Enter ${field.label.toLowerCase()}`)
+      (field.kind === "textarea"
+        ? "Add relevant details…"
+        : copy("Enter {v0}", { v0: copy(field.label).toLowerCase() })),
   );
 }

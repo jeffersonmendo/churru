@@ -1,99 +1,106 @@
 export const sections = [
   {
+    key: "service",
+    name: "Service",
+    group: "Workspace",
+    description:
+      "Confirm orders, verify payments, and manage preparation and pickup.",
+  },
+  {
     key: "dashboard",
     name: "Overview",
     group: "Workspace",
-    description: "A clear view of today's operation.",
+    description: "View sales, orders, and pending tasks.",
   },
   {
     key: "orders",
     name: "Orders",
     group: "Workspace",
-    description: "Every order, from reservation to pickup.",
+    description: "Review orders and manage payments, preparation, and pickup.",
   },
   {
     key: "kitchen",
     name: "Kitchen",
     group: "Workspace",
-    description: "The queue, the baskets, and what's cooking.",
+    description: "Move orders from preparing to packing and ready for pickup.",
   },
   {
     key: "pickups",
     name: "Pickups",
     group: "Workspace",
-    description: "Ready orders and customers waiting outside.",
+    description: "Collect outstanding balances and hand over ready orders.",
   },
   {
     key: "payments",
     name: "Payments",
     group: "Workspace",
-    description: "Verify received funds. Never assume a transfer arrived.",
+    description: "Verify transfers and review payment issues and refunds.",
   },
   {
     key: "products",
     name: "Products",
     group: "Catalog & stock",
-    description: "Your flavors, drinks, sauces, and essentials.",
+    description: "Manage products, categories, costs, and availability.",
   },
   {
     key: "combos",
     name: "Combos",
     group: "Catalog & stock",
-    description: "Build the combinations your customers love.",
+    description: "Configure combo prices, selection groups, and components.",
   },
   {
     key: "inventory",
     name: "Inventory",
     group: "Catalog & stock",
-    description: "Available, reserved, and committed. Always in sync.",
+    description: "Check stock balances and record inventory adjustments.",
   },
   {
     key: "production",
     name: "Production",
     group: "Catalog & stock",
-    description: "Plan a batch. Record what you actually produce.",
+    description: "Plan production and record completed units.",
   },
   {
     key: "customers",
     name: "Customers",
     group: "Business",
-    description: "The people who keep coming back.",
+    description: "View customer details and purchase history.",
   },
   {
     key: "analytics",
     name: "Analytics",
     group: "Business",
-    description: "Real sales and demand, without the guesswork.",
+    description: "Review sales, product performance, and service times.",
   },
   {
     key: "finances",
     name: "Finances",
     group: "Business",
-    description: "Revenue, costs, and a clearer bottom line.",
+    description: "Review revenue, costs, expenses, and estimated profit.",
   },
   {
     key: "purchases",
     name: "Purchases",
     group: "Business",
-    description: "Suppliers, receipts, and inventory purchases.",
+    description: "Manage suppliers and record inventory purchases.",
   },
   {
     key: "notifications",
     name: "Notifications",
     group: "Manage",
-    description: "Transactional updates and delivery outcomes.",
+    description: "Review message delivery and resolve failed notifications.",
   },
   {
     key: "settings",
     name: "Settings",
     group: "Manage",
-    description: "Set the rules for a smooth day of service.",
+    description: "Configure the business, payments, hours, and language.",
   },
   {
     key: "audit",
     name: "Activity log",
     group: "Manage",
-    description: "A history of sensitive operational changes.",
+    description: "Review recorded changes, staff actions, and reasons.",
   },
 ] as const;
 export type Section = (typeof sections)[number]["key"];
@@ -111,7 +118,7 @@ export function homeFor(role: StaffRole) {
     ? "/admin/kitchen"
     : role === "pickup"
       ? "/admin/pickups"
-      : "/admin";
+      : "/admin/service";
 }
 export function sectionHref(key: Section) {
   return key === "dashboard" ? "/admin" : `/admin/${key}`;

@@ -2,7 +2,7 @@
 """Test production bootstrap/history and shared RPC rules in disposable local DBs.
 
 No business records are written to the working database. Supabase CLI applies the
-actual migration files and records their history; pg_cron/Storage are covered by the
+actual migration files and records their history; pg_cron/Storage/Realtime policies are covered by the
 full-stack suite instead of faking those managed services in this domain-only DB.
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -24,6 +24,11 @@ INITIAL = ROOT / "supabase/migrations/20261128130000_initialize_business.sql"
 VERSION = INITIAL.name.split("_")[0]
 CORE_VERSION = "20261128125000"
 HOURS = ROOT / "supabase/migrations/20261128160000_initialize_business_hours.sql"
+SPANISH_MESSAGES = ROOT / "supabase/migrations/20261129182000_spanish_message_defaults.sql"
+ORIGINAL_MESSAGES = {
+    item["event"]: item["body"]
+    for item in json.loads(re.search(r"\$json\$(.*?)\$json\$", INITIAL.read_text(), re.S)[1])["messages"]
+}
 EXPECTED_HOURS = [
     {"weekday": day, "opens_at": start, "closes_at": end}
     for day in [0, 1, 3, 4, 5, 6]
@@ -103,7 +108,7 @@ def run():
             for file in migration_dir.glob("*.sql"):
                 file.unlink()
             for migration in sorted((ROOT / "supabase/migrations").glob("*.sql")):
-                if migration.name.endswith(("_scheduler.sql", "_product_images.sql", "_brand_images.sql")):
+                if migration.name.endswith(("_scheduler.sql", "_product_images.sql", "_brand_images.sql", "_staff_realtime.sql")):
                     continue
                 if through is None or migration.name.split("_")[0] <= through:
                     shutil.copy(migration, migration_dir / migration.name)
@@ -127,6 +132,14 @@ def run():
             assert initial["movements"] == initial["commands"] == 0
             assert len(initial["templates"]) == 18 and all(t["enabled"] for t in initial["templates"])
             assert all("{order_number}" in t["body"] and "{tracking_url}" in t["body"] for t in initial["templates"])
+            for template in initial["templates"]:
+                original = ORIGINAL_MESSAGES[template["event_type"]]
+                assert template["body"] != original
+                assert sorted(re.findall(r"\{[^{}]+\}", template["body"])) == sorted(re.findall(r"\{[^{}]+\}", original))
+            spanish_templates = {t["event_type"]: t["body"] for t in initial["templates"]}
+            assert spanish_templates["received"] == "Recibimos tu pedido {order_number}. Total: {total}. Sigue su estado aquí: {tracking_url}"
+            assert "No vuelvas a transferir" in spanish_templates["payment_declared"]
+            assert "cancelar no significa que ya se haya enviado un reembolso" in spanish_templates["cancelled"]
             assert initial["business"]["public_content"]["headline"]
             assert "50%" in initial["business"]["public_content"]["cancellation_policy"]
             assert sql("select (select count(*) from auth.users)+(select count(*) from churru_private.admin_members);").stdout.strip() == "0"
@@ -136,6 +149,7 @@ def run():
             sql((ROOT / "supabase/seed.sql").read_text())
             assert snapshot() == initial
             print("PASS: initial_migration_populates_real_catalog_before_auth_without_stock_or_fake_admin")
+            print("PASS: initial_transactional_messages_are_spanish_with_original_placeholders_and_payment_safety")
 
             for role in ["anon", "authenticated", "service_role"]:
                 for call in ["api.admin_get_configuration()", "churru_private.configure_business('{}')", "churru_private.save_product(null,'{}')"]:
@@ -204,11 +218,11 @@ def run():
               select api.admin_configure_business('later-settings','{{"name":"Later owner business"}}');"""))
             edited = snapshot()
             assert next(s for s in edited["stock"] if s["product_id"] == cheese)["on_hand"] == 17
-            (migration_dir / "20261129100000_upgrade_probe.sql").write_text("select 1;\n")
+            (migration_dir / "20991231235959_upgrade_probe.sql").write_text("select 1;\n")
             migrate()
             migrate()
             assert snapshot() == edited
-            assert sql("select count(*) from supabase_migrations.schema_migrations where version='20261129100000';").stdout.strip() == "1"
+            assert sql("select count(*) from supabase_migrations.schema_migrations where version='20991231235959';").stdout.strip() == "1"
             sql(staff_rpc("select api.admin_set_message_template('owner-template-edit','ready','Owner message {order_number} {tracking_url}');"))
             edited = snapshot()
             # Even manual re-execution cannot overwrite operator data or restock.
@@ -291,6 +305,36 @@ def run():
                 migrate()
                 assert snapshot() == operator_schedule
             print("PASS: hours_upgrade_preserves_custom_weekdays_intentional_empty_schedule_and_date_exceptions")
+
+            drop()
+            initialize(through="20261129181000")
+            provision_test_owner()
+            sql(staff_rpc("select api.admin_set_message_template('custom-ready','ready','Custom pickup message {order_number} {tracking_url}');"))
+            sql("update churru_private.message_templates set enabled=false where event_type='received'; delete from churru_private.message_templates where event_type='packing';")
+            before_spanish = snapshot()
+            source = SPANISH_MESSAGES.read_text()
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                list(pool.map(sql, [source, source]))
+            after_spanish = snapshot()
+            assert {k: v for k, v in after_spanish.items() if k not in ("templates", "audits")} == {
+                k: v for k, v in before_spanish.items() if k not in ("templates", "audits")
+            }
+            before_by_event = {t["event_type"]: t for t in before_spanish["templates"]}
+            after_by_event = {t["event_type"]: t for t in after_spanish["templates"]}
+            assert "packing" not in after_by_event
+            assert after_by_event["ready"] == before_by_event["ready"]
+            assert after_spanish["audits"] == before_spanish["audits"] + 16
+            for event, template in after_by_event.items():
+                if event != "ready":
+                    assert template["body"] == spanish_templates[event]
+                    assert template["enabled"] == before_by_event[event]["enabled"]
+            assert after_by_event["received"]["enabled"] is False
+            sql(source)
+            shutil.copy(SPANISH_MESSAGES, migration_dir / SPANISH_MESSAGES.name)
+            migrate()
+            migrate()
+            assert snapshot() == after_spanish
+            print("PASS: spanish_defaults_upgrade_is_concurrent_replay_safe_and_preserves_custom_disabled_and_deleted_templates")
         finally:
             if created:
                 drop()

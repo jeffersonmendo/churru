@@ -1,7 +1,13 @@
 "use server";
+import { getActionTranslations as getTranslations } from "@/i18n/server";
+import { createCopy } from "@/i18n/copy";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireStaff } from "@/lib/admin/auth";
+import {
+  manualOrderErrorKey,
+  operationErrorKey,
+} from "@/lib/admin/order-errors";
 import {
   operations,
   operationSpec,
@@ -18,24 +24,58 @@ export type CommandResult = {
   ok: boolean;
   error?: string;
   errors?: Record<string, string>;
+  errorCode?: "quote_changed";
   data?: Json;
 };
+// Read through existing authorized RPCs; no inventory or privileged data is exposed publicly.
+export async function getManualOrderCatalog(): Promise<CommandResult> {
+  const t = await getTranslations("App");
+  const { client, role } = await requireStaff();
+  if (!["owner", "admin"].includes(role))
+    return { ok: false, error: t("onlyAdministratorsCanCreateManualOrders") };
+  const [configuration, inventory] = await Promise.all([
+    client.rpc("admin_get_configuration"),
+    client.rpc("admin_get_inventory", { p_limit: 1 }),
+  ]);
+  if (configuration.error || inventory.error)
+    return { ok: false, error: t("inventoryLoadFailed") };
+  const { record, rows, number } = await import("@/lib/admin/format");
+  const catalog = record(configuration.data);
+  const balances = rows(record(inventory.data).balances);
+  return {
+    ok: true,
+    data: {
+      ...catalog,
+      products: rows(catalog.products).map((p) => ({
+        ...p,
+        available: number(
+          balances.find((s) => s.product_id === p.id)?.available,
+        ),
+      })),
+    },
+  };
+}
 export async function executeOperation(
   name: Operation,
   key: string,
   input: unknown,
 ): Promise<CommandResult> {
+  const t = await getTranslations("App");
   const staff = await requireStaff();
   if (!Object.prototype.hasOwnProperty.call(operations, name))
-    return { ok: false, error: "Unknown operation." };
+    return { ok: false, error: t("unknownOperation") };
   const spec = operationSpec(name);
   if (!(spec.roles ?? ["owner", "admin"]).includes(staff.role))
-    return { ok: false, error: "You do not have permission for this action." };
+    return { ok: false, error: t("youDoNotHavePermissionForThisAction") };
   if (!z.string().min(8).max(200).safeParse(key).success)
-    return { ok: false, error: "Invalid request key." };
+    return { ok: false, error: t("invalidRequestKey") };
   const parsed = validateOperation(name, input);
   if (!parsed.success) {
-    const feedback = operationFeedback(name, parsed.error.issues);
+    const feedback = operationFeedback(
+      name,
+      parsed.error.issues,
+      createCopy(t),
+    );
     return {
       ok: false,
       error: feedback.workflow[0],
@@ -52,42 +92,46 @@ export async function executeOperation(
   if (result.error)
     return {
       ok: false,
-      error:
-        result.error.code === "23514"
-          ? "This change violates a business rule. Check quantities, required configuration, and protected stock."
-          : result.error.message,
+      error: t(operationErrorKey(result.error)),
     };
-  revalidatePath("/admin", "layout");
+  revalidatePath("/[locale]/admin", "layout");
   return { ok: true, data: result.data };
 }
 export async function quoteManualOrder(items: unknown): Promise<CommandResult> {
+  const t = await getTranslations("App");
   const { client, role } = await requireStaff();
   if (!["owner", "admin"].includes(role))
     return {
       ok: false,
-      error: "Only administrators can create manual orders.",
+      error: t("onlyAdministratorsCanCreateManualOrders"),
     };
   const input = manualItemsSchema.safeParse(items);
   if (!input.success)
-    return { ok: false, error: "Complete the combo selections." };
+    return { ok: false, error: t("completeTheComboSelections") };
   const result = await client.rpc("quote_cart", { p_items: input.data });
-  return result.error
-    ? { ok: false, error: result.error.message }
-    : { ok: true, data: result.data };
+  if (result.error) {
+    const messageKey = manualOrderErrorKey(result.error);
+    if (messageKey === "requestFailed")
+      console.error("Manual order quote failed", { code: result.error.code });
+    return { ok: false, error: t(messageKey) };
+  }
+  return { ok: true, data: result.data };
 }
 export async function createManualOrder(
   key: string,
   input: unknown,
 ): Promise<CommandResult> {
+  const t = await getTranslations("App");
   const { client, role } = await requireStaff();
   if (!["owner", "admin"].includes(role))
     return {
       ok: false,
-      error: "Only administrators can create manual orders.",
+      error: t("onlyAdministratorsCanCreateManualOrders"),
     };
   const parsed = z
     .object({
       p_phone: z.string().regex(/^\+[1-9][0-9]{7,14}$/),
+      p_customer_name: z.string().trim().max(120).optional(),
       p_items: manualItemsSchema,
       p_quote_fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
       p_payment_method: z.enum(["cash", "zelle"]),
@@ -98,13 +142,45 @@ export async function createManualOrder(
   if (!parsed.success || !z.string().min(8).max(200).safeParse(key).success)
     return {
       ok: false,
-      error: "Check the phone, payment method, and approved quote.",
+      error: t("checkThePhonePaymentMethodAndApprovedQuote"),
     };
   const result = await client.rpc("admin_create_manual_order", {
     p_key: key,
     ...parsed.data,
   });
-  if (result.error) return { ok: false, error: result.error.message };
-  revalidatePath("/admin", "layout");
+  if (result.error) {
+    const messageKey = manualOrderErrorKey(result.error);
+    if (messageKey === "requestFailed")
+      console.error("Manual order creation failed", {
+        code: result.error.code,
+      });
+    return {
+      ok: false,
+      error: t(messageKey),
+      errorCode:
+        messageKey === "manualOrderQuoteChanged" ? "quote_changed" : undefined,
+    };
+  }
+  revalidatePath("/[locale]/admin", "layout");
   return { ok: true, data: result.data };
+}
+
+export async function findManualCustomer(
+  phone: string,
+): Promise<CommandResult> {
+  const t = await getTranslations("App");
+  const { client, role } = await requireStaff();
+  if (!["owner", "admin"].includes(role))
+    return { ok: false, error: t("youDoNotHavePermissionForThisAction") };
+  if (
+    !z
+      .string()
+      .regex(/^\+[1-9][0-9]{7,14}$/)
+      .safeParse(phone).success
+  )
+    return { ok: false, error: t("invalidCustomerPhone") };
+  const result = await client.rpc("admin_find_customer", { p_phone: phone });
+  return result.error
+    ? { ok: false, error: t("customerLookupFailed") }
+    : { ok: true, data: result.data };
 }

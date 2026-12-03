@@ -1,4 +1,5 @@
 "use client";
+import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useActionState, useEffect, useRef } from "react";
 import { signIn, sendRecovery, changePassword } from "@/app/auth/actions";
@@ -30,6 +31,7 @@ export function AuthForm({
   mode: "login" | "forgot" | "reset";
   notice?: string;
 }) {
+  const t = useTranslations("App");
   const action =
     mode === "login"
       ? signIn
@@ -48,16 +50,16 @@ export function AuthForm({
     if (state.error)
       toast.add({
         type: "error",
-        title: "Unable to complete the request",
+        title: t("unableToCompleteTheRequest"),
         description: state.error,
       });
   }, [state]);
   const title =
     mode === "login"
-      ? "Good things start here."
+      ? t("signIn")
       : mode === "forgot"
-        ? "Let's get you back in."
-        : "A fresh start.";
+        ? t("passwordRecovery")
+        : t("newPassword");
   return (
     <main className="flex min-h-dvh items-center justify-center bg-muted/30 p-6">
       <div className="flex w-full max-w-md flex-col gap-8">
@@ -65,18 +67,21 @@ export function AuthForm({
           href="/"
           className="text-center text-3xl font-semibold tracking-tight text-primary"
         >
-          churru<span className="text-foreground">.</span>
+          {t("churru3")}
+          <span className="text-foreground">.</span>
         </Link>
         <Card>
           <CardHeader>
-            <p className="text-sm text-muted-foreground">CHURRU WORKSPACE</p>
+            <p className="text-sm text-muted-foreground">
+              {t("churruWorkspace")}
+            </p>
             <CardTitle>{title}</CardTitle>
             <CardDescription>
               {mode === "login"
-                ? "Sign in to manage your daily operation."
+                ? t("signInToManageYourDailyOperation")
                 : mode === "forgot"
-                  ? "We'll email you a secure password reset link."
-                  : "Choose a new password for your account."}
+                  ? t("weLlEmailYouASecurePasswordResetLink")
+                  : t("chooseANewPasswordForYourAccount")}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -90,23 +95,23 @@ export function AuthForm({
                 <Alert>
                   <AlertDescription>
                     {notice === "password-updated"
-                      ? "Password updated. Sign in with your new password."
+                      ? t("passwordUpdatedSignInWithYourNewPassword")
                       : notice === "access-denied"
-                        ? "This account does not have active staff access. Contact the owner."
-                        : "The recovery link expired. Request a new one."}
+                        ? t("thisAccountDoesNotHaveActiveStaffAccessContact")
+                        : t("theRecoveryLinkExpiredRequestANewOne")}
                   </AlertDescription>
                 </Alert>
               )}
               {state.success && (
                 <Alert>
-                  <AlertTitle>Check your inbox</AlertTitle>
+                  <AlertTitle>{t("checkYourInbox")}</AlertTitle>
                   <AlertDescription>{state.success}</AlertDescription>
                 </Alert>
               )}
               <FieldGroup>
                 {mode !== "reset" && (
                   <Field data-invalid={!!state.errors?.email}>
-                    <FieldLabel htmlFor="email">Email address</FieldLabel>
+                    <FieldLabel htmlFor="email">{t("emailAddress")}</FieldLabel>
                     <Input
                       id="email"
                       name="email"
@@ -114,12 +119,14 @@ export function AuthForm({
                       aria-describedby={`email-help${state.errors?.email ? " email-error" : ""}`}
                       type="email"
                       autoComplete="email"
-                      placeholder="you@example.com"
+                      placeholder={t("youExampleCom")}
                       required
                       disabled={pending}
                     />
                     <FieldDescription id="email-help">
-                      Use the email address associated with your staff account.
+                      {t(
+                        "useTheEmailAddressAssociatedWithYourStaffAccount",
+                      )}{" "}
                     </FieldDescription>
                     {state.errors?.email && (
                       <FieldError id="email-error">
@@ -131,7 +138,7 @@ export function AuthForm({
                 {mode !== "forgot" && (
                   <Field data-invalid={!!state.errors?.password}>
                     <FieldLabel htmlFor="password">
-                      {mode === "reset" ? "New password" : "Password"}
+                      {mode === "reset" ? t("newPassword") : t("password")}
                     </FieldLabel>
                     <Input
                       id="password"
@@ -144,8 +151,8 @@ export function AuthForm({
                       }
                       placeholder={
                         mode === "reset"
-                          ? "At least 12 characters"
-                          : "Enter your password"
+                          ? t("atLeast12Characters")
+                          : t("enterYourPassword2")
                       }
                       minLength={mode === "reset" ? 12 : undefined}
                       required
@@ -153,8 +160,8 @@ export function AuthForm({
                     />
                     <FieldDescription id="password-help">
                       {mode === "reset"
-                        ? "Use a new password with 12 to 128 characters."
-                        : "Enter your current staff account password."}
+                        ? t("useANewPasswordWith12To128Characters")
+                        : t("enterYourCurrentStaffAccountPassword")}
                     </FieldDescription>
                     {state.errors?.password && (
                       <FieldError id="password-error">
@@ -165,11 +172,13 @@ export function AuthForm({
                 )}
                 {mode === "reset" && (
                   <Field data-invalid={!!state.errors?.confirm}>
-                    <FieldLabel htmlFor="confirm">Confirm password</FieldLabel>
+                    <FieldLabel htmlFor="confirm">
+                      {t("confirmPassword")}
+                    </FieldLabel>
                     <Input
                       id="confirm"
                       name="confirm"
-                      placeholder="Repeat your new password"
+                      placeholder={t("repeatYourNewPassword")}
                       aria-invalid={!!state.errors?.confirm}
                       aria-describedby={`confirm-help${state.errors?.confirm ? " confirm-error" : ""}`}
                       type="password"
@@ -178,7 +187,7 @@ export function AuthForm({
                       disabled={pending}
                     />
                     <FieldDescription id="confirm-help">
-                      Re-enter the new password exactly as written above.
+                      {t("reEnterTheNewPasswordExactlyAsWrittenAbove")}{" "}
                     </FieldDescription>
                     {state.errors?.confirm && (
                       <FieldError id="confirm-error">
@@ -190,10 +199,10 @@ export function AuthForm({
                 <Button type="submit" disabled={pending}>
                   {pending && <Spinner data-icon="inline-start" />}
                   {mode === "login"
-                    ? "Sign in"
+                    ? t("signIn")
                     : mode === "forgot"
-                      ? "Send recovery link"
-                      : "Update password"}
+                      ? t("sendRecoveryLink")
+                      : t("updatePassword")}
                 </Button>
               </FieldGroup>
             </form>
@@ -204,12 +213,12 @@ export function AuthForm({
               className="text-sm text-muted-foreground underline-offset-4 hover:underline"
               href={mode === "login" ? "/forgot-password" : "/login"}
             >
-              {mode === "login" ? "Forgot your password?" : "Back to sign in"}
+              {mode === "login" ? t("forgotYourPassword") : t("backToSignIn")}
             </Link>
           </CardFooter>
         </Card>
         <p className="text-center text-sm text-muted-foreground">
-          A private space for the Churru team. No public registration.
+          {t("aPrivateSpaceForTheChurruTeamNoPublic")}{" "}
         </p>
       </div>
     </main>

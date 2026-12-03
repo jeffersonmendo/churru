@@ -42,11 +42,15 @@ Restart Next.js after dependency installations or environment changes as well.
 
 ## Modules
 
+- Service: owner/admin home with inline cash acceptance, bank verification,
+  separate preparation/packing lanes, cash collection, and paid delivery.
+  Manual order creation stays in this workspace. Specialized workspaces remain
+  available, including the restricted kitchen and pickup roles.
 - Overview: real daily sales, received money, estimated profit, active orders,
   opening checklist, hourly order volume, and recent orders.
 - Orders: server-side date/status/search filters, database batches, local sorting,
   CSV export, manual multi-combo order entry, exact quote approval, and full detail.
-- Kitchen: role-scoped queue, basket assignments, capacity limits, batch completion,
+- Kitchen: role-scoped board with independent lane scrolling, capacity guidance,
   estimates, and validated stage transitions.
 - Pickups: arrivals and vehicles, exact cash collection, and paid-order delivery.
 - Payments: declarations, verified receipts, duplicate-transfer review, partial
@@ -167,8 +171,16 @@ report and escape spreadsheet formula injection. Currency exports use USD
 amounts with explicit currency headers, not unlabeled internal cent values. Purchasing line totals are labeled
 as loaded-line totals, not assumed to be complete purchase accounting.
 
-Operational server-rendered data refreshes every 30 seconds while visible, and
-immediately after mutations. It is not shared-cached. Authenticated request-time
+Administrative pages receive private Realtime Broadcast invalidations after
+business transactions and re-read authorized server-rendered data automatically.
+Events carry no business data or tracking tokens. The channel's receive policy
+checks active staff membership; each subsequent RPC independently checks its
+section and operation permissions. No private tables are exposed or replicated.
+Refreshes are coalesced and deferred while a form is open or the tab is hidden;
+pending changes flush when the form closes or the tab becomes visible. Rejoining
+the channel and returning to a cached page both trigger catch-up reads. Polling
+is recovery only: every 30 seconds when disconnected, with a two-minute live
+safety backstop. No manual page reload is required. Data is not shared-cached. Authenticated request-time
 reads live under Suspense boundaries for this project's Next.js Cache Components.
 The proxy refreshes validated claims and sets private/no-store response headers.
 
@@ -185,6 +197,8 @@ in any external proxy/access-log setup.
 ```bash
 npm run test:admin
 npm run test:admin:e2e
+npm run test:service:e2e
+npm run test:realtime:e2e
 supabase test db
 supabase db lint --local --schema api,churru_private --level warning
 npx tsc --noEmit
@@ -236,8 +250,9 @@ Purchases and combos still need actual products/components: empty arrays get act
 
 Visited page segments stay in Next.js's browser-local Router Cache for 120 seconds
 (`experimental.staleTimes`). No private RPC response enters a shared server cache.
-Server Actions invalidate the admin layout after successful mutations. Live operations
-poll every 30 seconds; catalog/settings do not poll. Refresh is available manually.
+Server Actions invalidate the admin layout after successful mutations. The shared
+private invalidation listener keeps both operational and administrative pages
+current without exposing their data to other roles. Refresh remains available manually.
 Auth cookie changes invalidate the client Router Cache on sign-in/sign-out.
 
 Input types follow the data model: integer quantities use `number`/step 1, USD
@@ -270,7 +285,7 @@ drawers remain open, not just their DOM visibility.
 
 ## Initial content and cancellation policy
 
-Fresh databases get the real catalog, all 18 editable transactional messages, known
+Fresh databases get the real catalog, all 18 editable transactional messages in Spanish, known
 brand content and the published cancellation policy through the initial data migration.
 They are not loaded again on application startup or ordinary upgrades. The bot sender
 and public storefront must still consume that data; defaults do not implement those
@@ -286,3 +301,67 @@ The order page shows the remaining allowance and prefills it in **Record refund*
 That action records money already returned outside Churru, not an automatic transfer.
 Only an owner may approve a policy exception, with an explicit checkbox and reason;
 received-funds limits and active-order payment protections cannot be overridden.
+
+## Nested collection editors and checkout availability
+
+Manual orders keep customer/payment details and compact combo summaries in the parent
+sheet. Adding or editing a combo opens a separate sheet (a nested drawer on mobile),
+with all selection groups visible in one scrollable form. Only complete, valid combos
+can be saved to the order. Cancelling a child editor leaves the parent draft unchanged.
+The final quote and customer approval remain explicit before creating the order.
+
+Selection groups (including a single default/fixed product), consumables, purchase
+lines, opening windows and date exceptions use the same
+card-and-child-editor pattern. Child records validate with the command schema before
+being added. Product thumbnails have an accessible fallback when no image is saved.
+
+Checkout availability comes from the authorized configuration and inventory RPCs,
+using `stock.available`, not `on_hand`. Draft demand includes repeated products,
+identical combo quantities, other combo lines, fixed products and consumables.
+Out-of-stock, inactive, archived and unknown products cannot be added to an order.
+Explicitly untracked products remain selectable without a fabricated inventory count.
+
+Open checkout forms refresh availability on private staff invalidations, window focus
+and every 15 seconds as a recovery path, without replacing unsaved form fields. A
+failed inventory read blocks selection until a successful retry. The database still
+performs the final atomic stock reservation; browser availability is not a reservation.
+Catalog and purchase configuration intentionally allow out-of-stock products so staff
+can keep their catalog and restock inventory.
+
+Isolated browser tests bind to `localhost`, matching Next's normalized locale rewrite
+origin. Binding to `127.0.0.1` causes those rewrites to re-enter proxy over HTTP and
+loop with prefix-free locale routing.
+
+
+### Stage-based service and kitchen boards
+
+Service has five horizontal lanes: confirmation, queued, preparing, packing, and
+ready. Kitchen uses the same board and sequential actions without confirmation or
+bank/customer data. Each lane scrolls independently, with touch-sized primary
+actions and a contextual three-dot menu. Packing and preparation have distinct
+semantic colors; badges retain their text and icons for accessibility.
+
+Preparation consumes inventory once. Basket count × churros per basket informs
+estimated wait and the capacity advisory, not a manual assignment workflow.
+Historical batch data is retained, but batch commands are retired and cannot gate
+packing. Delivery still requires verified payment. No historical orders are repaired.
+
+Order rows and cards share the next appropriate action: record a reported transfer,
+verify a pending declaration, accept cash, prepare, pack, mark ready, collect cash,
+or deliver. Order menus link to details and an authorized tracking redirect; bearer
+tokens are never added to board/list payloads. Customer rows/profile allow editing
+the name and blocking new checkout without cancelling existing orders or editing sales.
+
+Manual checkout looks up an exact phone number and suggests its saved editable
+customer name. Reported and bank-verified payer names are separate from customer
+identity. New declarations start with the configured customer name. A different
+sender can be entered for that transfer only; it never becomes another order's
+default or changes the customer profile. Bank verification still uses the actual
+declaration and bank receipt, not an assumed match with the customer identity.
+
+
+Transfer declarations show the outstanding order balance as a read-only summary.
+Use **Change amount** only for a different reported transfer (for example, a partial
+payment). An already fully paid order in review offers **Resolve payment review**,
+not another declaration for zero. No additional reason is required on the normal
+declaration path; bank verification remains a separate protected action.

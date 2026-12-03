@@ -1,16 +1,11 @@
 "use client";
+
+import { useAdminFormat } from "@/i18n/use-admin-format";
+import { useTranslations } from "next-intl";
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { createSupabaseBrowser } from "@/lib/supabase/browser";
-import {
-  record,
-  rows,
-  text,
-  number,
-  money,
-  dateTime,
-  type Row,
-} from "@/lib/admin/format";
+import { record, rows, text, number, type Row } from "@/lib/admin/format";
 import { Panel } from "./shared";
 import { StatusBadge } from "./data-table";
 import {
@@ -22,6 +17,8 @@ import {
 } from "@/components/ui/item";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 export function TrackingView({ order: o }: { order: Row }) {
+  const { money, dateTime, label } = useAdminFormat();
+  const t = useTranslations("App");
   const router = useRouter();
   const topic = text(o.realtime_topic, "");
   useEffect(() => {
@@ -42,11 +39,11 @@ export function TrackingView({ order: o }: { order: Row }) {
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col gap-6 px-5 py-10">
       <p className="text-3xl font-semibold tracking-tight text-primary">
-        churru.
+        {t("churru2")}{" "}
       </p>
       <div className="flex flex-col gap-3">
         <h1 className="text-3xl font-semibold">
-          Your order #{text(o.order_number)}
+          {t("yourOrderValue", { v0: text(o.order_number) })}
         </h1>
         <div className="flex flex-wrap gap-2">
           <StatusBadge value={o.status} />
@@ -54,10 +51,12 @@ export function TrackingView({ order: o }: { order: Row }) {
           <StatusBadge value={o.payment_status} />
         </div>
         <p className="text-sm text-muted-foreground">
-          Ready estimate: {dateTime(o.estimated_ready_at)} · California time
+          {t("readyEstimateValueCaliforniaTime", {
+            v0: dateTime(o.estimated_ready_at),
+          })}
         </p>
       </div>
-      <Panel title="Your selection">
+      <Panel title={t("yourSelection")}>
         <ItemGroup>
           {rows(o.items).map((i, index) => (
             <Item key={index}>
@@ -75,17 +74,19 @@ export function TrackingView({ order: o }: { order: Row }) {
           ))}
         </ItemGroup>
         <div className="mt-4 flex justify-between font-medium">
-          <span>Total</span>
+          <span>{t("total")}</span>
           <span>{money(o.total_cents)}</span>
         </div>
         <p className="mt-2 text-sm text-muted-foreground">
-          {text(o.payment_method).toUpperCase()} · Remaining balance{" "}
-          {money(o.balance_due_cents)}
+          {t("valueRemainingBalanceValue", {
+            v0: label(o.payment_method),
+            v1: money(o.balance_due_cents),
+          })}
         </p>
       </Panel>
       {o.pickup_instructions && (
         <Alert>
-          <AlertTitle>Pickup instructions</AlertTitle>
+          <AlertTitle>{t("pickupInstructions")}</AlertTitle>
           <AlertDescription>{text(o.pickup_instructions)}</AlertDescription>
         </Alert>
       )}
@@ -93,11 +94,11 @@ export function TrackingView({ order: o }: { order: Row }) {
         .filter((i) => !i.resolved_at)
         .map((issue, index) => (
           <Alert key={index}>
-            <AlertTitle>Order update</AlertTitle>
+            <AlertTitle>{t("orderUpdate")}</AlertTitle>
             <AlertDescription>{text(issue.message)}</AlertDescription>
           </Alert>
         ))}
-      <Panel title="Order updates">
+      <Panel title={t("orderUpdates")}>
         <ItemGroup>
           {rows(o.events).map((e, index) => (
             <Item key={index}>
@@ -110,7 +111,7 @@ export function TrackingView({ order: o }: { order: Row }) {
         </ItemGroup>
       </Panel>
       <p className="text-sm text-muted-foreground">
-        This private link updates automatically. Keep it to yourself.
+        {t("thisPrivateLinkUpdatesAutomaticallyKeepItToYourself")}{" "}
       </p>
     </main>
   );

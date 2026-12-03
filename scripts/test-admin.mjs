@@ -358,6 +358,8 @@ try {
     "Enter a valid email address.",
   );
   await login(page, owner);
+  await expect(page).toHaveURL(/\/admin\/service$/);
+  await page.goto(origin + "/admin");
   await expect(
     page.getByRole("heading", { name: "A little clarity. A better day." }),
   ).toBeVisible({ timeout: 30000 });
@@ -1115,55 +1117,90 @@ try {
     .getByRole("button", { name: "Edit combo", exact: true })
     .click();
   dialog = page.locator("[data-slot=sheet-content]");
-  await expect(dialog.getByLabel("Group name", { exact: true })).toHaveCount(1);
-  await dialog.getByLabel("Group name", { exact: true }).fill("Unsaved group");
-  await dialog.getByRole("button", { name: "Next group", exact: true }).click();
-  await dialog
-    .getByRole("button", { name: "Previous group", exact: true })
+  const comboParent = page.getByRole("dialog", {
+    name: "Save combo",
+    exact: true,
+  });
+  await expect(
+    comboParent.getByLabel("Group name", { exact: true }),
+  ).toHaveCount(0);
+  await comboParent
+    .getByRole("button", { name: "Edit Browser group 1", exact: true })
     .click();
-  await expect(dialog.getByLabel("Group name", { exact: true })).toHaveValue(
-    "Unsaved group",
-  );
-  await dialog.getByRole("tab", { name: /Allowed products/ }).click();
-  await expect(dialog.getByRole("checkbox")).toHaveCount(4);
-  const firstProduct = dialog.getByRole("checkbox").first();
+  const groupEditor = page.getByRole("dialog", {
+    name: "Selection groups",
+    exact: true,
+  });
+  await groupEditor
+    .getByLabel("Group name", { exact: true })
+    .fill("Unsaved group");
+  await groupEditor
+    .getByRole("button", { name: "Save item", exact: true })
+    .click();
+  await expect(groupEditor).toBeHidden();
+  await comboParent
+    .getByRole("button", { name: "Edit Browser group 2", exact: true })
+    .click();
+  await groupEditor
+    .getByLabel("Group name", { exact: true })
+    .fill("Discard this name");
+  await groupEditor
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
+  await expect(
+    comboParent.getByRole("button", {
+      name: "Edit Browser group 2",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await comboParent
+    .getByRole("button", { name: "Edit Unsaved group", exact: true })
+    .click();
+  await expect(
+    groupEditor.getByLabel("Group name", { exact: true }),
+  ).toHaveValue("Unsaved group");
+  await groupEditor
+    .getByLabel("Find a product for Unsaved group", { exact: true })
+    .fill("Browser product");
+  await expect(groupEditor.getByRole("checkbox")).toHaveCount(6);
+  const firstProduct = groupEditor.getByRole("checkbox").first();
   const wasChecked = await firstProduct.isChecked();
   await firstProduct.click();
-  await dialog
-    .getByRole("button", { name: "Next products", exact: true })
-    .click();
-  await dialog
-    .getByRole("button", { name: "Previous products", exact: true })
-    .click();
-  await expect(dialog.getByRole("checkbox").first()).toBeChecked({
+  await groupEditor
+    .getByLabel("Find a product for Unsaved group", { exact: true })
+    .fill("Browser product 6");
+  await groupEditor
+    .getByLabel("Find a product for Unsaved group", { exact: true })
+    .fill("Browser product");
+  await expect(groupEditor.getByRole("checkbox").first()).toBeChecked({
     checked: !wasChecked,
   });
-  const supplementButton = dialog
-    .getByRole("button", { name: /^Edit supplement for/ })
+  const supplement = groupEditor
+    .getByLabel(/Supplement override.*\(USD\)/)
     .first();
-  const supplementLabel = await supplementButton.getAttribute("aria-label");
-  await supplementButton.click();
-  await dialog.getByLabel(/Supplement override.*\(USD\)/).fill("1.25");
-  await dialog
-    .getByRole("button", { name: "Back to products", exact: true })
+  await supplement.fill("1.25");
+  await groupEditor
+    .getByRole("button", { name: "Save item", exact: true })
     .click();
-  await dialog
-    .getByRole("button", { name: supplementLabel, exact: true })
+  await comboParent
+    .getByRole("button", { name: "Edit Unsaved group", exact: true })
     .click();
-  await expect(dialog.getByLabel(/Supplement override.*\(USD\)/)).toHaveValue(
-    "1.25",
-  );
-  await dialog
-    .getByRole("button", { name: "Back to products", exact: true })
-    .click();
+  await expect(
+    groupEditor.getByLabel(/Supplement override.*\(USD\)/).first(),
+  ).toHaveValue("1.25");
   await page.screenshot({ path: "/tmp/churru-admin-options.png" });
-  await dialog.getByRole("button", { name: "Close", exact: true }).click();
-  await expect(dialog).toBeHidden();
+  await groupEditor
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
+  await comboParent
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
+  await expect(comboParent).toBeHidden();
   console.log(
-    "PASS: grouped forms keep related fields together and preserve unsaved repeatable records",
+    "PASS: nested group sheets preserve saved drafts, discard cancelled edits, and search products without artificial pages",
   );
   await page.getByRole("button", { name: "Create combo", exact: true }).click();
-  dialog = page.locator("[data-slot=sheet-content]");
+  dialog = page.getByRole("dialog", { name: "Save combo", exact: true });
   await dialog
     .getByLabel("Name", { exact: true })
     .fill("Validation draft " + suffix);
@@ -1174,38 +1211,35 @@ try {
   await dialog
     .getByRole("button", { name: "Add selection group", exact: true })
     .click();
-  await dialog.getByLabel("Group name", { exact: true }).fill("First group");
-  await dialog
-    .getByRole("button", { name: "Add selection group", exact: true })
+  await groupEditor
+    .getByRole("button", { name: "Save item", exact: true })
     .click();
-  // The invalid first row is off-screen in the repeatable editor until submit reveals it.
-  await dialog.getByRole("button", { name: "Save changes" }).click();
-  const invalidOptions = dialog.locator(
+  const invalidName = groupEditor.locator(
+    'input[data-field-path="p_groups.0.name"]',
+  );
+  await expect(invalidName).toHaveAttribute("aria-invalid", "true");
+  await expect(invalidName).toBeFocused();
+  await invalidName.fill("First group");
+  await groupEditor
+    .getByRole("button", { name: "Save item", exact: true })
+    .click();
+  const invalidOptions = groupEditor.locator(
     '[data-field-path="p_groups.0.options"][aria-invalid="true"]',
   );
   await expect(invalidOptions).toBeVisible();
   await expect(invalidOptions).toBeFocused();
+  await groupEditor.getByRole("checkbox").first().check();
+  await groupEditor
+    .getByRole("button", { name: "Save item", exact: true })
+    .click();
+  await expect(groupEditor).toBeHidden();
   await expect(
-    dialog.getByRole("tab", { name: /Allowed products/ }),
-  ).toHaveAttribute("aria-selected", "true");
-  await dialog.getByRole("tab", { name: "Group details", exact: true }).click();
-  await dialog.getByRole("button", { name: "Next group", exact: true }).click();
-  const invalidName = dialog.locator(
-    'input[data-field-path="p_groups.1.name"]',
-  );
-  await expect(invalidName).toHaveAttribute("aria-invalid", "true");
-  await invalidName.pressSequentially("Second group");
-  await expect(invalidName).toHaveValue("Second group");
-  await expect(invalidName).toHaveAttribute("aria-invalid", "false");
-  await expect(
-    dialog
-      .locator('[data-slot="toast"]')
-      .filter({ hasText: "Check the highlighted fields" }),
-  ).toHaveCount(0);
+    dialog.getByRole("button", { name: "Edit First group", exact: true }),
+  ).toBeVisible();
   await page.screenshot({ path: "/tmp/churru-form-errors.png" });
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   console.log(
-    "PASS: field help, inline errors, exact nested rows and focus recovery work without artificial steps",
+    "PASS: child records validate before insertion and focus exact controls without submitting the parent form",
   );
   await page.goto(origin + "/admin/orders");
   await expect(
@@ -1237,6 +1271,9 @@ try {
     .click();
   dialog = page.locator("[data-slot=sheet-content]");
   const phoneControl = dialog.getByLabel("WhatsApp phone", { exact: true });
+  await expect(
+    dialog.getByText("Checking available inventory…", { exact: true }),
+  ).toBeHidden();
   let prematureRequests = 0;
   const observeManualRequest = (request) => {
     if (
@@ -1366,12 +1403,33 @@ try {
     .filter({ hasText: `Browser combo ${suffix}` })
     .getByRole("button", { name: "Edit combo", exact: true })
     .click();
-  await mobileForm.getByRole("tab", { name: /Allowed products/ }).click();
-  await expect(mobileForm.getByRole("checkbox")).toHaveCount(2);
+  await mobileForm
+    .getByRole("button", { name: "Edit Browser group 1", exact: true })
+    .click();
+  const mobileGroup = page.getByRole("dialog", {
+    name: "Selection groups",
+    exact: true,
+  });
+  await expect(
+    mobileGroup.getByLabel("Group name", { exact: true }),
+  ).toHaveValue("Browser group 1");
+  await mobileGroup
+    .getByLabel("Group name", { exact: true })
+    .fill("Cancelled mobile draft");
   await page.screenshot({
     path: "/tmp/churru-admin-mobile-options.png",
     animations: "disabled",
   });
+  await mobileGroup
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
+  await expect(mobileGroup).toBeHidden();
+  await expect(
+    mobileForm.getByRole("button", {
+      name: "Edit Browser group 1",
+      exact: true,
+    }),
+  ).toBeVisible();
   await mobileForm
     .getByRole("button", { name: "Close form", exact: true })
     .click();

@@ -1,4 +1,8 @@
 "use client";
+import { useCopy } from "@/i18n/use-copy";
+
+import { useAdminFormat } from "@/i18n/use-admin-format";
+import { useTranslations } from "next-intl";
 import {
   useState,
   useTransition,
@@ -8,12 +12,21 @@ import {
 } from "react";
 import { executeOperation } from "@/app/admin/actions";
 import { operationSpec, type Operation } from "@/lib/admin/operations";
-import { businessDate, record, rows, text, type Row } from "@/lib/admin/format";
+import {
+  businessDate,
+  parseMoney,
+  record,
+  rows,
+  text,
+  type Row,
+} from "@/lib/admin/format";
 import { FormField } from "./controls";
 import { CompositeFields } from "./composite-fields";
 import { ImageUpload } from "./image-upload";
 import { uploadImage } from "@/lib/admin/upload-image";
 import {
+  Field,
+  FieldLabel,
   FieldGroup,
   FieldSet,
   FieldLegend,
@@ -56,25 +69,33 @@ export function OperationDialog({
   configuration = {},
   label,
   variant = "outline",
-  components = [],
+  open: controlledOpen,
+  onOpenChange,
+  hideTrigger = false,
+  className,
 }: {
   operation: Operation;
   initial?: Record<string, unknown>;
   configuration?: Row;
   label?: ReactNode;
   variant?: "default" | "outline" | "ghost" | "destructive";
-  components?: Row[];
+  open?: boolean;
+  onOpenChange?: (value: boolean) => void;
+  hideTrigger?: boolean;
+  className?: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const copy = useCopy();
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = onOpenChange ?? setInternalOpen;
   const [saving, setSaving] = useState(false);
-  const spec = operationSpec(operation);
+  const spec = operationSpec(operation, copy);
   const content = (
     <OperationForm
-      key={open ? "open" : "closed"}
+      key={`${operation}:${String(initial.p_order ?? initial.p_customer ?? initial.p_id ?? "")}`}
       operation={operation}
       initial={initial}
       configuration={configuration}
-      components={components}
       onClose={() => setOpen(false)}
       onPendingChange={setSaving}
     />
@@ -88,14 +109,16 @@ export function OperationDialog({
       title={spec.title}
       description={spec.description}
       trigger={
-        <Button variant={variant}>
-          <HugeiconsIcon
-            icon={operationIcon(operation)}
-            data-icon="inline-start"
-            aria-hidden="true"
-          />
-          {label ?? spec.title}
-        </Button>
+        hideTrigger ? undefined : (
+          <Button variant={variant} className={className}>
+            <HugeiconsIcon
+              icon={operationIcon(operation)}
+              data-icon="inline-start"
+              aria-hidden="true"
+            />
+            {label ?? spec.title}
+          </Button>
+        )
       }
     >
       {open && content}
@@ -107,18 +130,18 @@ function OperationForm({
   operation,
   initial,
   configuration,
-  components,
   onClose,
   onPendingChange,
 }: {
   operation: Operation;
   initial: Record<string, unknown>;
   configuration: Row;
-  components: Row[];
   onClose: () => void;
   onPendingChange: (value: boolean) => void;
 }) {
-  const spec = operationSpec(operation);
+  const copy = useCopy();
+  const t = useTranslations("App");
+  const spec = operationSpec(operation, copy);
   const [values, setValues] = useState<Record<string, unknown>>(() =>
     Object.fromEntries(
       spec.fields.map((field) => [
@@ -144,6 +167,14 @@ function OperationForm({
       ]),
     ),
   );
+  const { money } = useAdminFormat();
+  const [editingTransferAmount, setEditingTransferAmount] = useState(false);
+  let transferAmount: number | undefined;
+  try {
+    transferAmount = parseMoney(String(values.p_amount_cents ?? ""));
+  } catch {
+    /* Invalid amounts remain editable and are validated before submission. */
+  }
   const [key, setKey] = useState(() => crypto.randomUUID());
   const [imageFiles, setImageFiles] = useState<Record<string, File | null>>({});
   const uploadedImages = useRef<Record<string, { file: File; url: string }>>(
@@ -154,10 +185,13 @@ function OperationForm({
   const [validationAttempt, setValidationAttempt] = useState(0);
   const focusedAttempt = useRef(0);
   const showError = (description: string) =>
-    toast.add({ type: "error", title: "Unable to save", description });
+    toast.add({ type: "error", title: t("unableToSave"), description });
   const [warning, setWarning] = useState<Row[]>([]);
   const [confirm, setConfirm] = useState(false);
-  const fields = visibleFields(operation, initial);
+  const fields = visibleFields(operation, initial).map(
+    (field) =>
+      spec.fields.find((localized) => localized.key === field.key) ?? field,
+  );
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (
@@ -192,7 +226,7 @@ function OperationForm({
       const parsed = validateOperation(operation, next);
       const updated = parsed.success
         ? {}
-        : operationFeedback(operation, parsed.error.issues).fields;
+        : operationFeedback(operation, parsed.error.issues, copy).fields;
       return Object.fromEntries([
         ...Object.entries(previous).filter(([key]) => !belongs(key)),
         ...Object.entries(updated).filter(([key]) => belongs(key)),
@@ -210,9 +244,7 @@ function OperationForm({
           if (field.kind !== "image" || !file) continue;
           try {
             if (!field.image)
-              throw new Error(
-                "Image storage is not configured for this field.",
-              );
+              throw new Error(t("imageStorageIsNotConfiguredForThisField"));
             if (uploadedImages.current[field.key]?.file !== file) {
               const url = await uploadImage(file, field.image.bucket);
               uploadedImages.current[field.key] = { file, url };
@@ -222,8 +254,8 @@ function OperationForm({
           } catch (error) {
             const message =
               error instanceof Error
-                ? error.message
-                : "Unable to upload the image. Retry before saving.";
+                ? copy(error.message)
+                : t("unableToUploadTheImageRetryBeforeSaving");
             setErrors({ [field.key]: message });
             setValidationAttempt((attempt) => attempt + 1);
             showError(message);
@@ -233,7 +265,7 @@ function OperationForm({
         const result = await executeOperation(operation, key, input);
         if (!result.ok) {
           if (result.error) showError(result.error);
-          else if (!result.errors) showError("Unable to save.");
+          else if (!result.errors) showError(t("unableToSave2"));
           setErrors(result.errors ?? {});
           if (result.errors) setValidationAttempt((attempt) => attempt + 1);
           return;
@@ -242,20 +274,18 @@ function OperationForm({
         if (data.requires_duplicate_review) {
           setWarning(rows(data.matches));
           showError(
-            "Matching bank transfers exist. Check the bank before acknowledging a legitimate separate transfer.",
+            t("matchingBankTransfersExistCheckTheBankBeforeAcknowledging"),
           );
           return;
         }
         toast.add({
           type: "success",
-          title: "Changes saved",
-          description: "The workspace now reflects the updated operation.",
+          title: t("changesSaved"),
+          description: t("theWorkspaceNowReflectsTheUpdatedOperation"),
         });
         onClose();
       } catch {
-        showError(
-          "Connection interrupted. Retry without changing the form to reuse the same request key.",
-        );
+        showError(t("connectionInterruptedRetryWithoutChangingTheFormToReuse"));
       } finally {
         onPendingChange(false);
       }
@@ -268,14 +298,14 @@ function OperationForm({
         noValidate
         onSubmit={(e) => {
           e.preventDefault();
-          const prerequisite = operationPrerequisite(
-            operation,
-            configuration,
-            components,
-          );
+          const prerequisite = operationPrerequisite(operation, configuration);
           const parsed = validateOperation(operation, values);
           if (!parsed.success) {
-            const feedback = operationFeedback(operation, parsed.error.issues);
+            const feedback = operationFeedback(
+              operation,
+              parsed.error.issues,
+              copy,
+            );
             const fields = Object.fromEntries(
               Object.entries(feedback.fields).filter(([path]) => {
                 const field = spec.fields.find(
@@ -291,12 +321,12 @@ function OperationForm({
               setValidationAttempt((attempt) => attempt + 1);
               return;
             }
-            if (prerequisite) showError(prerequisite);
+            if (prerequisite) showError(copy(prerequisite));
             else if (feedback.workflow.length) showError(feedback.workflow[0]);
             return;
           }
           if (prerequisite) {
-            showError(prerequisite);
+            showError(copy(prerequisite));
             return;
           }
           setErrors({});
@@ -310,16 +340,44 @@ function OperationForm({
             <FieldLegend className="sr-only">{spec.title}</FieldLegend>
             {Object.keys(errors).length > 0 && (
               <FieldDescription role="status" aria-live="polite">
-                Review the highlighted fields. Your changes have not been saved.
+                {t("reviewTheHighlightedFieldsYourChangesHaveNotBeen")}{" "}
               </FieldDescription>
             )}
             {operation === "advance" && Boolean(initial.p_target) && (
               <p className="text-sm">
-                Next stage: <strong>{String(initial.p_target)}</strong>
+                {t("nextStage")} <strong>{String(initial.p_target)}</strong>
               </p>
             )}
             <FieldGroup className="@md/field-group:grid @md/field-group:grid-cols-2">
               {fields.map((field) => {
+                if (
+                  operation === "declareZelle" &&
+                  field.key === "p_amount_cents" &&
+                  !editingTransferAmount &&
+                  transferAmount !== undefined &&
+                  transferAmount > 0
+                )
+                  return (
+                    <Field key={field.key}>
+                      <FieldLabel>{t("transferAmount")}</FieldLabel>
+                      <output
+                        aria-label={t("transferAmount")}
+                        className="text-lg font-semibold"
+                      >
+                        {money(transferAmount)}
+                      </output>
+                      <FieldDescription>
+                        {t("transferAmountFromOrder")}
+                      </FieldDescription>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setEditingTransferAmount(true)}
+                      >
+                        {t("changeTransferAmount")}
+                      </Button>
+                    </Field>
+                  );
                 if (field.kind === "image")
                   return (
                     <ImageUpload
@@ -366,7 +424,6 @@ function OperationForm({
                       value={values[field.key]}
                       onChange={(value) => change(field.key, value)}
                       products={products}
-                      components={components}
                     />
                   );
                 return (
@@ -390,13 +447,15 @@ function OperationForm({
             </FieldGroup>
             {warning.length > 0 && (
               <Alert>
-                <AlertTitle>Potential matching transfers</AlertTitle>
+                <AlertTitle>{t("potentialMatchingTransfers")}</AlertTitle>
                 <AlertDescription>
                   <ul>
                     {warning.map((m, i) => (
                       <li key={i}>
-                        Receipt {text(m.receipt_id)} · reference{" "}
-                        {text(m.bank_reference)}
+                        {t("receiptValueReferenceValue", {
+                          v0: text(m.receipt_id),
+                          v1: text(m.bank_reference),
+                        })}
                       </li>
                     ))}
                   </ul>
@@ -417,7 +476,7 @@ function OperationForm({
               data-icon="inline-start"
               aria-hidden="true"
             />
-            Cancel
+            {t("cancel")}{" "}
           </Button>
           <Button type="submit" disabled={busy}>
             {busy ? (
@@ -429,21 +488,23 @@ function OperationForm({
                 aria-hidden="true"
               />
             )}
-            {busy ? "Saving…" : "Save changes"}
+            {busy ? t("saving") : t("saveChanges")}
           </Button>
         </FormOverlayFooter>
       </form>
       <AlertDialog open={confirm} onOpenChange={setConfirm}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Confirm this operation</AlertDialogTitle>
+            <AlertDialogTitle>{t("confirmThisOperation")}</AlertDialogTitle>
             <AlertDialogDescription>
-              {spec.description} This action is recorded in the activity log.
+              {t("valueThisActionIsRecordedInTheActivityLog", {
+                v0: spec.description,
+              })}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Go back</AlertDialogCancel>
-            <AlertDialogAction onClick={run}>Confirm</AlertDialogAction>
+            <AlertDialogCancel>{t("goBack")}</AlertDialogCancel>
+            <AlertDialogAction onClick={run}>{t("confirm")}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

@@ -14,7 +14,9 @@ import { ReportChartCard } from "../components/admin/report-chart";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { NextIntlClientProvider } from "next-intl";
+import messages from "../messages/en.json";
+import { renderToStaticMarkup as renderMarkup } from "react-dom/server";
 import { Metric, Panel, TablePanel } from "../components/admin/shared";
 import { CustomerDetail } from "../components/admin/customer-detail";
 import { DataTable } from "../components/admin/data-table";
@@ -44,7 +46,53 @@ import {
   operationPrerequisite,
 } from "../lib/admin/form-layout";
 import { operations, type Operation } from "../lib/admin/operations";
+import { manualOrderErrorKey } from "../lib/admin/order-errors";
 const uuid = "a0000000-0000-4000-8000-000000000001";
+test("manual orders explain known business failures without exposing database details", () => {
+  const cases = [
+    ["Business is not accepting orders", "manualOrderBusinessNotAccepting"],
+    ["Payment method unavailable", "manualOrderPaymentUnavailable"],
+    ["Insufficient inventory", "manualOrderInsufficientInventory"],
+    ["Kitchen wait limit reached", "manualOrderKitchenAtCapacity"],
+    [
+      "Selection quantity does not match combo group",
+      "manualOrderSelectionQuantity",
+    ],
+    ["Repeated selections are not allowed", "manualOrderRepeatedSelections"],
+    ["Combo unavailable", "manualOrderComboUnavailable"],
+    ["Selected product unavailable", "manualOrderProductUnavailable"],
+    ["Required consumable unavailable", "manualOrderProductUnavailable"],
+  ];
+  for (const [message, key] of cases) {
+    assert.equal(manualOrderErrorKey({ code: "P0001", message }), key);
+    assert.equal(
+      manualOrderErrorKey({ code: "XX000", message }),
+      "requestFailed",
+    );
+  }
+  for (const message of [
+    "private table constraint failed",
+    "constructor",
+    "__proto__",
+  ])
+    assert.equal(
+      manualOrderErrorKey({ code: "P0001", message }),
+      "requestFailed",
+    );
+});
+test("changed manual quotes have a stable recovery identity independent of locale", () => {
+  assert.equal(
+    manualOrderErrorKey({
+      code: "22023",
+      message: "Quote changed; customer approval required",
+    }),
+    "manualOrderQuoteChanged",
+  );
+  assert.equal(
+    manualOrderErrorKey({ code: "22023", message: "Other invalid input" }),
+    "requestFailed",
+  );
+});
 test("cancellation requires an explicit cause and manual review requires a specific reason", () => {
   const base = { p_order: uuid, p_no_show: false, p_reason: "" };
   assert.equal(validateOperation("cancel", base).success, false);
@@ -741,10 +789,7 @@ test("workflow prerequisites use toasts while invalid controls keep exact field 
     operationPrerequisite("purchase", { products: [] }) ?? "",
     /Create products/,
   );
-  assert.match(
-    operationPrerequisite("batch", {}, []) ?? "",
-    /Confirm an order/,
-  );
+
   assert.equal(
     operationPrerequisite("purchase", { products: [{}], suppliers: [] }),
     undefined,
@@ -950,4 +995,199 @@ test("chart cards retain their header, description, and empty state without sale
     assert.match(markup, /No activity yet/);
     assert.match(markup, /No sample sales are shown/);
   }
+});
+
+function renderToStaticMarkup(element: React.ReactNode) {
+  return renderMarkup(
+    createElement(NextIntlClientProvider, {
+      locale: "en",
+      messages,
+      timeZone: "America/Los_Angeles",
+      children: element,
+    }),
+  );
+}
+
+test("order inventory counts fixed products, consumables, repeated selections and identical combos together", async () => {
+  const { cartDemand, stockShortages, canConfigureCombo, completeLine } =
+    await import("../lib/admin/cart-inventory");
+  const products = [
+    { id: "churro", active: true, track_inventory: true, available: 5 },
+    { id: "drink", active: true, track_inventory: true, available: 2 },
+    { id: "box", active: true, track_inventory: true, available: 2 },
+  ];
+  const combo = {
+    id: "combo",
+    active: true,
+    groups: [
+      {
+        id: "flavors",
+        quantity: 2,
+        selection_mode: "customer",
+        allow_repeats: true,
+        options: [{ product_id: "churro" }],
+      },
+      {
+        id: "drink-group",
+        quantity: 1,
+        selection_mode: "fixed",
+        options: [{ product_id: "drink" }],
+      },
+    ],
+    consumables: [{ product_id: "box", quantity: 1 }],
+  };
+  const line = {
+    id: "a",
+    combo_id: "combo",
+    quantity: 2,
+    slots: { flavors: ["churro", "churro"] },
+  };
+  assert.deepEqual(cartDemand([line], [combo]), {
+    churro: 4,
+    drink: 2,
+    box: 2,
+  });
+  assert.equal(completeLine(line, [combo], products), true);
+  assert.deepEqual(stockShortages([line], [combo], products), []);
+  assert.equal(canConfigureCombo(combo, 1, [line], [combo], products), false);
+  const over = { ...line, quantity: 3 };
+  assert.deepEqual(
+    stockShortages([over], [combo], products)
+      .map(([id]) => id)
+      .sort(),
+    ["box", "churro", "drink"],
+  );
+  assert.equal(canConfigureCombo(combo, 3, [], [combo], products), false);
+  assert.equal(
+    completeLine(
+      { ...line, slots: { flavors: ["churro"] } },
+      [combo],
+      products,
+    ),
+    false,
+  );
+  assert.equal(
+    completeLine(
+      { ...line, slots: { ...line.slots, removed: ["churro"] } },
+      [combo],
+      products,
+    ),
+    false,
+  );
+});
+
+test("sold-out, inactive, archived and unknown products never become selectable; explicitly untracked products do", async () => {
+  const { availableUnits, canConfigureCombo } =
+    await import("../lib/admin/cart-inventory");
+  assert.equal(availableUnits(undefined), 0);
+  assert.equal(availableUnits({ active: true, track_inventory: true }), 0);
+  assert.equal(availableUnits({ active: true, available: -3 }), 0);
+  assert.equal(
+    availableUnits({ active: false, track_inventory: false, available: 100 }),
+    0,
+  );
+  assert.equal(
+    availableUnits({ active: true, archived_at: "2026-11-29", available: 100 }),
+    0,
+  );
+  assert.equal(
+    availableUnits({ active: true, track_inventory: false }),
+    Infinity,
+  );
+  const combo = {
+    id: "c",
+    active: true,
+    groups: [
+      {
+        id: "g",
+        quantity: 2,
+        selection_mode: "customer",
+        allow_repeats: false,
+        options: [{ product_id: "a" }, { product_id: "b" }],
+      },
+    ],
+  };
+  const products = [
+    { id: "a", active: true, available: 100 },
+    { id: "b", active: true, available: 0 },
+  ];
+  assert.equal(canConfigureCombo(combo, 1, [], [combo], products), false);
+  assert.equal(
+    canConfigureCombo(
+      { ...combo, groups: [{ ...combo.groups[0], allow_repeats: true }] },
+      1,
+      [],
+      [combo],
+      products,
+    ),
+    true,
+  );
+  assert.equal(canConfigureCombo(combo, 0, [], [combo], products), false);
+  assert.equal(canConfigureCombo(combo, 1.5, [], [combo], products), false);
+});
+
+test("draft order capacity respects cross-combo stock and the 50-combo checkout limit", async () => {
+  const { canConfigureCombo, stockShortages } =
+    await import("../lib/admin/cart-inventory");
+  const groups = [
+    {
+      id: "g",
+      quantity: 1,
+      selection_mode: "customer",
+      allow_repeats: true,
+      options: [{ product_id: "p" }],
+    },
+  ];
+  const combos = [
+    { id: "a", active: true, groups },
+    { id: "b", active: true, groups },
+  ];
+  const products = [{ id: "p", active: true, available: 2 }];
+  const first = { id: "a", combo_id: "a", quantity: 2, slots: { g: ["p"] } };
+  assert.equal(
+    canConfigureCombo(combos[1], 1, [first], combos, products),
+    false,
+  );
+  assert.deepEqual(
+    stockShortages(
+      [first, { ...first, id: "b", combo_id: "b", quantity: 1 }],
+      combos,
+      products,
+    ),
+    [["p", 3]],
+  );
+  assert.equal(
+    canConfigureCombo(combos[0], 1, [{ ...first, quantity: 50 }], combos, [
+      { ...products[0], track_inventory: false },
+    ]),
+    false,
+  );
+});
+
+test("nested record editors validate with the command schema and retain exact parent error paths", async () => {
+  const { validateCompositeRecord } = await import("../lib/admin/validation");
+  const invalid = validateCompositeRecord("combo", "p_groups", 3, {
+    name: "",
+    quantity: 1,
+    selection_mode: "fixed",
+    allow_repeats: true,
+    sort_order: 0,
+    options: [],
+  });
+  assert.ok(invalid.some((i) => i.path.join(".") === "p_groups.3.name"));
+  assert.ok(invalid.some((i) => i.path.join(".") === "p_groups.3.options"));
+  const valid = validateCompositeRecord("combo", "p_groups", 0, {
+    name: "Default drink",
+    quantity: 1,
+    selection_mode: "fixed",
+    allow_repeats: true,
+    sort_order: 0,
+    options: [
+      {
+        product_id: "20000000-0000-0000-0000-000000000001",
+        supplement_cents: null,
+      },
+    ],
+  });
+  assert.deepEqual(valid, []);
 });

@@ -1,13 +1,8 @@
 "use client";
+import { useAdminFormat } from "@/i18n/use-admin-format";
+import { useTranslations } from "next-intl";
 import Link from "next/link";
-import {
-  record,
-  rows,
-  text,
-  money,
-  dateTime,
-  type Row,
-} from "@/lib/admin/format";
+import { record, rows, text, type Row } from "@/lib/admin/format";
 import { PageHeading, Panel, TablePanel, Metric } from "./shared";
 import { DataTable } from "./data-table";
 import { Button } from "@/components/ui/button";
@@ -18,7 +13,17 @@ import {
   ItemTitle,
   ItemDescription,
 } from "@/components/ui/item";
-export function CustomerDetail({ customer: c }: { customer: Row }) {
+import type { ReactNode } from "react";
+
+export function CustomerDetail({
+  customer: c,
+  actions,
+}: {
+  customer: Row;
+  actions?: ReactNode;
+}) {
+  const { dateTime } = useAdminFormat();
+  const t = useTranslations("App");
   const m = record(c.metrics);
   return (
     <>
@@ -28,47 +33,48 @@ export function CustomerDetail({ customer: c }: { customer: Row }) {
         nativeButton={false}
         render={<Link href="/admin/customers" />}
       >
-        Back to customers
+        {t("backToCustomers")}{" "}
       </Button>
       <PageHeading
         title={text(c.name, text(c.whatsapp_phone))}
+        actions={actions}
         description={`${text(c.whatsapp_phone)} · first seen ${dateTime(c.created_at)}`}
       />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Metric
-          label="Completed orders"
+          label={t("completedOrders")}
           value={m.completed_orders}
           currency={false}
-          hint="Delivered purchase history"
+          hint={t("hintDeliveredPurchaseHistory")}
         />
         <Metric
-          label="Historical spend"
+          label={t("historicalSpend")}
           value={m.total_spend_cents}
-          hint="Order totals, before later refund adjustments"
+          hint={t("hintOrderTotalsBeforeLaterRefundAdjustments")}
         />
         <Metric
-          label="Average ticket"
+          label={t("averageTicket")}
           value={m.average_ticket_cents}
-          hint="Completed orders"
+          hint={t("completedOrders")}
         />
         <Metric
-          label="Orders not collected"
+          label={t("ordersNotCollected")}
           value={c.no_shows}
-          hint="Historical no-show records"
+          hint={t("hintHistoricalNoShowRecords")}
           currency={false}
         />
       </div>
       <Panel
-        title="Customer reference"
-        description="Verified payer information is private and never shown on public tracking."
+        title={t("customerReference")}
+        description={t("verifiedPayerInformationIsPrivateAndNeverShownOn")}
       >
         <ItemGroup>
           {[
-            ["First purchase", dateTime(m.first_purchase_at)],
-            ["Last purchase", dateTime(m.last_purchase_at)],
-            ["Last payment method", text(c.last_payment_method)],
-            ["Last verified Zelle payer", text(c.last_verified_payer)],
-            ["Cancellations", text(c.cancellations)],
+            [t("firstPurchase"), dateTime(m.first_purchase_at)],
+            [t("lastPurchase"), dateTime(m.last_purchase_at)],
+            [t("lastPaymentMethod"), text(c.last_payment_method)],
+            [t("lastVerifiedZellePayer"), text(c.last_verified_payer)],
+            [t("cancellations"), text(c.cancellations)],
           ].map(([name, value]) => (
             <Item key={name}>
               <ItemContent>
@@ -79,27 +85,51 @@ export function CustomerDetail({ customer: c }: { customer: Row }) {
           ))}
         </ItemGroup>
       </Panel>
-      <TablePanel title="Usual products">
+      <TablePanel title={t("usualProducts")}>
         <DataTable
           data={rows(c.usual_products)}
           columns={[
-            { key: "product_name", label: "Product" },
-            { key: "units", label: "Historical units" },
+            { key: "product_name", label: t("product") },
+            { key: "units", label: t("historicalUnits") },
           ]}
         />
       </TablePanel>
       <TablePanel
-        title="Recent order history"
-        description="Up to 50 most recent orders."
+        title={t("recentOrderHistory")}
+        description={t("upTo50MostRecentOrders")}
       >
         <DataTable
           data={rows(c.recent_orders)}
+          actions={(order) => (
+            <>
+              <Button
+                variant="outline"
+                nativeButton={false}
+                render={<Link href={`/admin/orders/${text(order.id)}`} />}
+              >
+                {t("viewOrder")}
+              </Button>
+              <Button
+                variant="ghost"
+                nativeButton={false}
+                render={
+                  <Link
+                    href={`/admin/orders/${text(order.id)}/tracking`}
+                    target="_blank"
+                    rel="noreferrer"
+                  />
+                }
+              >
+                {t("openTracking")}
+              </Button>
+            </>
+          )}
           columns={[
-            { key: "order_number", label: "Order", kind: "order" },
-            { key: "status", label: "Status", kind: "status" },
-            { key: "total_cents", label: "Total", kind: "money" },
-            { key: "payment_method", label: "Method" },
-            { key: "created_at", label: "Placed", kind: "date" },
+            { key: "order_number", label: t("order"), kind: "order" },
+            { key: "status", label: t("status"), kind: "status" },
+            { key: "total_cents", label: t("total"), kind: "money" },
+            { key: "payment_method", label: t("method"), kind: "label" },
+            { key: "created_at", label: t("placed"), kind: "date" },
           ]}
         />
       </TablePanel>

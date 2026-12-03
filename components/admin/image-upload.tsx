@@ -1,5 +1,7 @@
 "use client";
+import { useCopy } from "@/i18n/use-copy";
 
+import { useTranslations } from "next-intl";
 import { useId } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { ImageAdd01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
@@ -28,6 +30,8 @@ export function ImageUpload({
   error?: string;
   disabled?: boolean;
 }) {
+  const copy = useCopy();
+  const t = useTranslations("App");
   const id = useId();
   const [{ files, errors }, { removeFile, openFileDialog, getInputProps }] =
     useFileUpload({
@@ -37,7 +41,7 @@ export function ImageUpload({
     });
   const preview = files[0]?.preview || value;
   const message = errors[0] || error;
-  const label = spec.label.toLowerCase();
+  const label = copy(spec.label).toLowerCase();
 
   return (
     <Field
@@ -46,8 +50,8 @@ export function ImageUpload({
       className="@md/field-group:col-span-2"
     >
       <FieldLabel htmlFor={id}>
-        {spec.label}
-        {!spec.required && " (optional)"}
+        {copy(spec.label)}
+        {!spec.required && ` ${t("optional")}`}
       </FieldLabel>
       <div className="flex items-center gap-4">
         <div className="relative inline-flex">
@@ -56,7 +60,11 @@ export function ImageUpload({
             type="button"
             variant="outline"
             className="relative size-20 overflow-hidden p-0"
-            aria-label={preview ? `Change ${label}` : `Upload ${label}`}
+            aria-label={
+              preview
+                ? t("changeValue", { v0: label })
+                : t("uploadValue", { v0: label })
+            }
             aria-describedby={`${id}-help${message ? ` ${id}-error` : ""}`}
             aria-invalid={!!message}
             aria-errormessage={message ? `${id}-error` : undefined}
@@ -68,7 +76,7 @@ export function ImageUpload({
               // Local blob previews and existing external URLs do not need the image optimizer.
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                alt={`${spec.label} preview`}
+                alt={`${copy(spec.label)} preview`}
                 src={preview}
                 width={80}
                 height={80}
@@ -86,7 +94,7 @@ export function ImageUpload({
           {preview && (
             <Button
               type="button"
-              aria-label={`Remove ${label}`}
+              aria-label={t("removeValue", { v0: label })}
               className="absolute -top-2 -right-2 rounded-full border-2 border-background"
               size="icon-xs"
               onClick={() => removeFile(files[0]?.id)}
@@ -97,7 +105,7 @@ export function ImageUpload({
           )}
           <input
             {...getInputProps()}
-            aria-label={`Upload ${label} file`}
+            aria-label={t("uploadValueFile", { v0: label })}
             className="sr-only"
             tabIndex={-1}
             disabled={disabled}
@@ -110,14 +118,16 @@ export function ImageUpload({
             </p>
           )}
           <FieldDescription id={`${id}-help`}>
-            {spec.help ??
-              "JPG, PNG, WebP, or GIF. Up to 5 MB. Changes apply when you save."}
+            {copy(
+              spec.help ??
+                "JPG, PNG, WebP, or GIF. Up to 5 MB. Changes apply when you save.",
+            )}
           </FieldDescription>
         </div>
       </div>
       {message && (
         <FieldError id={`${id}-error`} role="alert">
-          {message}
+          {copy(message)}
         </FieldError>
       )}
     </Field>

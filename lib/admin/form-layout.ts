@@ -38,7 +38,6 @@ export function usesSheet(
 export function operationPrerequisite(
   operation: Operation,
   configuration: Record<string, unknown>,
-  components: unknown[] = [],
 ): string | undefined {
   const fields = operationSpec(operation).fields;
   const empty = (key: string) =>
@@ -55,10 +54,7 @@ export function operationPrerequisite(
       (field) => field.kind === "groups" || field.kind === "purchase-items",
     )
   ) {
-    if (operation === "batch") {
-      if (!components.length)
-        return "There are no queued components to cook. Confirm an order before starting a batch.";
-    } else if (empty("products"))
+    if (empty("products"))
       return "Create products in Products before configuring a combo or recording a purchase.";
   }
 }

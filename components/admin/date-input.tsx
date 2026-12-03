@@ -1,5 +1,7 @@
 "use client";
 
+import { useLocale } from "next-intl";
+import { useTranslations } from "next-intl";
 import { useState } from "react";
 import { parseDate, parseDateTime } from "@internationalized/date";
 import {
@@ -56,6 +58,8 @@ export function DateInput({
   dateTime = false,
   ...props
 }: Props) {
+  const locale = useLocale();
+  const t = useTranslations("App");
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   let selected = null;
   try {
@@ -68,7 +72,7 @@ export function DateInput({
     // Invalid persisted input remains empty and is checked by the form schema.
   }
   return (
-    <I18nProvider locale="en-US">
+    <I18nProvider locale={locale}>
       <DatePicker
         ref={setContainer}
         id={id}
@@ -100,7 +104,7 @@ export function DateInput({
           {!required && value && (
             <Button
               slot={null}
-              aria-label={`Clear ${label.toLowerCase()}`}
+              aria-label={t("clearValue", { v0: label.toLowerCase() })}
               onPress={() => onChange("")}
               className={buttonVariants({ variant: "ghost", size: "icon-xs" })}
             >
@@ -108,7 +112,7 @@ export function DateInput({
             </Button>
           )}
           <Button
-            aria-label={`Open ${label.toLowerCase()} calendar`}
+            aria-label={t("openValueCalendar", { v0: label.toLowerCase() })}
             aria-labelledby=""
             className={buttonVariants({ variant: "ghost", size: "icon-xs" })}
           >

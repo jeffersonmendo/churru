@@ -1,4 +1,8 @@
 "use client";
+
+import { useAdminFormat } from "@/i18n/use-admin-format";
+import { useLocale } from "next-intl";
+import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { useId, useState, type ReactNode } from "react";
@@ -21,7 +25,7 @@ import { Search01Icon, FilterHorizontalIcon } from "@hugeicons/core-free-icons";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Choice } from "./controls";
 import { DateInput } from "./date-input";
-import { money, number } from "@/lib/admin/format";
+import { number } from "@/lib/admin/format";
 export function PageHeading({
   title,
   description,
@@ -124,6 +128,8 @@ export function Metric({
   hint: string;
   currency?: boolean;
 }) {
+  const locale = useLocale();
+  const { money } = useAdminFormat();
   return (
     <Card size="sm">
       <CardHeader>
@@ -133,7 +139,7 @@ export function Metric({
         <p className="text-3xl font-medium tabular-nums tracking-tight">
           {currency
             ? money(value)
-            : new Intl.NumberFormat("en-US").format(number(value))}
+            : new Intl.NumberFormat(locale).format(number(value))}
         </p>
       </CardContent>
       <CardFooter>
@@ -155,6 +161,8 @@ export function ServerFilters({
   status?: boolean;
   view?: { value: string; label: string }[];
 }) {
+  const t = useTranslations("App");
+  const { label: statusLabel } = useAdminFormat();
   const router = useRouter();
   const path = usePathname();
   const params = useSearchParams();
@@ -181,20 +189,20 @@ export function ServerFilters({
         {from && (
           <>
             <Field className="w-auto">
-              <FieldLabel id="filter-from-label">From</FieldLabel>
+              <FieldLabel id="filter-from-label">{t("from")}</FieldLabel>
               <DateInput
                 id="filter-from"
-                label="From"
+                label={t("from")}
                 labelledBy="filter-from-label"
                 value={values.from}
                 onChange={(value) => set("from", value)}
               />
             </Field>
             <Field className="w-auto">
-              <FieldLabel id="filter-until-label">Through</FieldLabel>
+              <FieldLabel id="filter-until-label">{t("through")}</FieldLabel>
               <DateInput
                 id="filter-until"
-                label="Through"
+                label={t("through")}
                 labelledBy="filter-until-label"
                 value={values.until}
                 onChange={(value) => set("until", value)}
@@ -204,14 +212,16 @@ export function ServerFilters({
         )}
         {search !== undefined && !view && (
           <Field className="w-auto min-w-40">
-            <FieldLabel htmlFor="filter-search">Search all records</FieldLabel>
+            <FieldLabel htmlFor="filter-search">
+              {t("searchAllRecords")}
+            </FieldLabel>
             <InputGroup>
               <InputGroupInput
                 id="filter-search"
                 type="search"
                 value={values.search}
                 onChange={(e) => set("search", e.target.value)}
-                placeholder="Phone, name, or order #"
+                placeholder={t("phoneNameOrOrder")}
               />
               <InputGroupAddon align="inline-start">
                 <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
@@ -221,10 +231,10 @@ export function ServerFilters({
         )}
         {status && (
           <Field className="w-auto min-w-40">
-            <FieldLabel htmlFor="filter-status">Status</FieldLabel>
+            <FieldLabel htmlFor="filter-status">{t("status")}</FieldLabel>
             <Choice
               id="filter-status"
-              label="Order status"
+              label={t("orderStatus")}
               value={values.status}
               options={[
                 "all",
@@ -237,12 +247,7 @@ export function ServerFilters({
                 "no_show",
               ].map((value) => ({
                 value,
-                label:
-                  value === "all"
-                    ? "All statuses"
-                    : value
-                        .replaceAll("_", " ")
-                        .replace(/\b\w/g, (letter) => letter.toUpperCase()),
+                label: value === "all" ? t("allStatuses") : statusLabel(value),
               }))}
               onChange={(v) => set("status", v)}
             />
@@ -250,10 +255,10 @@ export function ServerFilters({
         )}
         {view && (
           <Field className="w-auto min-w-40">
-            <FieldLabel htmlFor="filter-view">View</FieldLabel>
+            <FieldLabel htmlFor="filter-view">{t("view")}</FieldLabel>
             <Choice
               id="filter-view"
-              label="Record view"
+              label={t("recordView")}
               value={values.view}
               options={view}
               onChange={(v) => set("view", v)}
@@ -266,7 +271,7 @@ export function ServerFilters({
             data-icon="inline-start"
             aria-hidden="true"
           />
-          Apply filters
+          {t("applyFilters")}{" "}
         </Button>
       </FieldGroup>
     </form>
@@ -281,6 +286,7 @@ export function ServerPagination({
   count: number;
   batch: number;
 }) {
+  const t = useTranslations("App");
   const path = usePathname();
   const params = useSearchParams();
   function url(p: number) {
@@ -291,8 +297,10 @@ export function ServerPagination({
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
       <span>
-        Database batch {page + 1} · up to {batch} records. Filters and CSV apply
-        to this batch.
+        {t("databaseBatchValueUpToValueRecordsFiltersAnd", {
+          v0: page + 1,
+          v1: batch,
+        })}
       </span>
       <div className="flex gap-2">
         {page > 0 && (
@@ -301,7 +309,7 @@ export function ServerPagination({
             nativeButton={false}
             render={<Link href={url(page - 1)} />}
           >
-            Newer batch
+            {t("newerBatch")}{" "}
           </Button>
         )}
         {count === batch && (
@@ -310,7 +318,7 @@ export function ServerPagination({
             nativeButton={false}
             render={<Link href={url(page + 1)} />}
           >
-            Older batch
+            {t("olderBatch")}{" "}
           </Button>
         )}
       </div>

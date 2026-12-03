@@ -18,8 +18,8 @@ export function text(value: unknown, fallback = "—"): string {
 export function number(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
-export function money(value: unknown) {
-  return new Intl.NumberFormat("en-US", {
+export function money(value: unknown, locale = "en-US") {
+  return new Intl.NumberFormat(locale, {
     style: "currency",
     currency: "USD",
   }).format(number(value) / 100);
@@ -29,12 +29,12 @@ export function label(value: unknown) {
     .replaceAll("_", " ")
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
-export function dateTime(value: unknown) {
+export function dateTime(value: unknown, locale = "en-US") {
   if (typeof value !== "string") return "—";
   const d = new Date(value);
   return Number.isNaN(d.getTime())
     ? value
-    : new Intl.DateTimeFormat("en-US", {
+    : new Intl.DateTimeFormat(locale, {
         timeZone: "America/Los_Angeles",
         month: "short",
         day: "numeric",

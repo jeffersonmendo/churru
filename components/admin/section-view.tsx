@@ -5,7 +5,9 @@ import { Catalog } from "./catalog";
 import { OperationsView } from "./operations-view";
 import { BusinessView } from "./business-view";
 import { SettingsView } from "./settings-view";
+import { ServiceView } from "./service-view";
 export function SectionView({ data }: { data: AdminData }) {
+  if (data.section === "service") return <ServiceView data={data} />;
   if (data.section === "dashboard") return <Overview data={data} />;
   if (data.section === "settings") return <SettingsView data={data} />;
   if (["products", "combos"].includes(data.section))

@@ -1,13 +1,10 @@
 "use client";
+
+import { useAdminFormat } from "@/i18n/use-admin-format";
+import { useTranslations } from "next-intl";
 import { type AdminData } from "@/lib/admin/data";
-import {
-  record,
-  rows,
-  text,
-  dollars,
-  label,
-  type Row,
-} from "@/lib/admin/format";
+import { record, rows, text, dollars, type Row } from "@/lib/admin/format";
+import { LanguageSwitcher } from "@/components/i18n/language-switcher";
 import { PageHeading, Panel, TablePanel } from "./shared";
 import { OperationDialog } from "./operation-dialog";
 import { DataTable } from "./data-table";
@@ -22,6 +19,8 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 export function SettingsView({ data }: { data: AdminData }) {
+  const { label } = useAdminFormat();
+  const t = useTranslations("App");
   const c = data.configuration;
   const s = record(c.business);
   const publicContent = record(s.public_content);
@@ -34,9 +33,15 @@ export function SettingsView({ data }: { data: AdminData }) {
             <ItemDescription>
               {typeof s[key] === "boolean"
                 ? s[key]
-                  ? "Yes"
-                  : "No"
-                : text(s[key], "Not configured")}
+                  ? t("yes")
+                  : t("no")
+                : [
+                      "operating_mode",
+                      "tracking_starts_at",
+                      "queue_policy",
+                    ].includes(key)
+                  ? label(s[key])
+                  : text(s[key], t("notConfigured"))}
             </ItemDescription>
           </ItemContent>
         </Item>
@@ -46,23 +51,29 @@ export function SettingsView({ data }: { data: AdminData }) {
   return (
     <>
       <PageHeading
-        title="A business that runs your way."
-        description="Configure the operation without changing code. Sensitive changes are audited."
+        title={t("sectionSettingsTitle")}
+        description={t("sectionSettingsDescription")}
       />
       <Tabs defaultValue="business">
         <TabsList variant="line" className="h-auto flex-wrap">
-          <TabsTrigger value="business">Business</TabsTrigger>
-          <TabsTrigger value="hours">Hours</TabsTrigger>
-          <TabsTrigger value="payments">Payments</TabsTrigger>
-          <TabsTrigger value="kitchen">Kitchen</TabsTrigger>
-          <TabsTrigger value="policies">Policies</TabsTrigger>
-          <TabsTrigger value="brand">Web & brand</TabsTrigger>
-          <TabsTrigger value="messages">Messages</TabsTrigger>
+          <TabsTrigger value="business">{t("business")}</TabsTrigger>
+          <TabsTrigger value="hours">{t("hours")}</TabsTrigger>
+          <TabsTrigger value="payments">{t("payments")}</TabsTrigger>
+          <TabsTrigger value="kitchen">{t("kitchen")}</TabsTrigger>
+          <TabsTrigger value="policies">{t("policies")}</TabsTrigger>
+          <TabsTrigger value="brand">{t("webBrand")}</TabsTrigger>
+          <TabsTrigger value="messages">{t("messages")}</TabsTrigger>
+          <TabsTrigger value="language">{t("language")}</TabsTrigger>
         </TabsList>
+        <TabsContent value="language">
+          <Panel title={t("language")} description={t("languageDescription")}>
+            <LanguageSwitcher />
+          </Panel>
+        </TabsContent>
         <TabsContent value="business">
           <Panel
-            title="Business operation"
-            description="Closing or pausing new orders does not cancel existing orders."
+            title={t("businessOperation")}
+            description={t("closingOrPausingNewOrdersDoesNotCancelExisting")}
             actions={
               <OperationDialog
                 operation="business"
@@ -71,7 +82,7 @@ export function SettingsView({ data }: { data: AdminData }) {
                   tax_rate_bps:
                     s.tax_rate_bps === null ? "" : dollars(s.tax_rate_bps),
                 }}
-                label="Edit operation"
+                label={t("editOperation")}
               />
             }
           >
@@ -83,17 +94,19 @@ export function SettingsView({ data }: { data: AdminData }) {
               "pickup_instructions",
             ])}
             <p className="px-4 text-sm text-muted-foreground">
-              Confirmed tax rate:{" "}
+              {t("confirmedTaxRate")}{" "}
               {s.tax_rate_bps === null
-                ? "Not configured"
+                ? t("notConfigured")
                 : `${dollars(s.tax_rate_bps)}%`}
             </p>
           </Panel>
         </TabsContent>
         <TabsContent value="hours">
           <TablePanel
-            title="California operating hours"
-            description="Date exceptions take priority over the recurring weekly windows."
+            title={t("californiaOperatingHours")}
+            description={t(
+              "dateExceptionsTakePriorityOverTheRecurringWeeklyWindows",
+            )}
             actions={
               <OperationDialog
                 operation="hours"
@@ -101,7 +114,7 @@ export function SettingsView({ data }: { data: AdminData }) {
                   p_hours: rows(c.hours),
                   p_exceptions: rows(c.exceptions),
                 }}
-                label="Edit schedule"
+                label={t("editSchedule")}
               />
             }
           >
@@ -109,30 +122,30 @@ export function SettingsView({ data }: { data: AdminData }) {
               data={rows(c.hours).map((h) => ({
                 ...h,
                 day: [
-                  "Sunday",
-                  "Monday",
-                  "Tuesday",
-                  "Wednesday",
-                  "Thursday",
-                  "Friday",
-                  "Saturday",
+                  t("sunday"),
+                  t("monday"),
+                  t("tuesday"),
+                  t("wednesday"),
+                  t("thursday"),
+                  t("friday"),
+                  t("saturday"),
                 ][Number(h.weekday)],
               }))}
               columns={[
-                { key: "day", label: "Day" },
-                { key: "opens_at", label: "Opens" },
-                { key: "closes_at", label: "Closes" },
+                { key: "day", label: t("day") },
+                { key: "opens_at", label: t("opens") },
+                { key: "closes_at", label: t("closes") },
               ]}
             />
             <div className="mt-6">
               <DataTable
                 data={rows(c.exceptions)}
                 columns={[
-                  { key: "local_date", label: "Exception date" },
-                  { key: "closed", label: "Closed", kind: "boolean" },
-                  { key: "opens_at", label: "Opens" },
-                  { key: "closes_at", label: "Closes" },
-                  { key: "reason", label: "Reason" },
+                  { key: "local_date", label: t("exceptionDate") },
+                  { key: "closed", label: t("closed"), kind: "boolean" },
+                  { key: "opens_at", label: t("opens") },
+                  { key: "closes_at", label: t("closes") },
+                  { key: "reason", label: t("reason") },
                 ]}
               />
             </div>
@@ -144,7 +157,7 @@ export function SettingsView({ data }: { data: AdminData }) {
               <Panel
                 key={text(m.code)}
                 title={label(m.code)}
-                description="Instructions are snapshotted on each new order."
+                description={t("instructionsAreSnapshottedOnEachNewOrder")}
                 actions={
                   <OperationDialog
                     operation="paymentSettings"
@@ -155,22 +168,26 @@ export function SettingsView({ data }: { data: AdminData }) {
                       p_identifier: m.identifier ?? "",
                       p_instructions: m.instructions,
                     }}
-                    label="Configure"
+                    label={t("configure")}
                   />
                 }
               >
                 <div className="flex flex-col gap-3">
                   <Badge variant={m.enabled ? "default" : "secondary"}>
-                    {m.enabled ? "Enabled" : "Disabled"}
+                    {m.enabled ? t("enabled") : t("disabled")}
                   </Badge>
                   <p className="text-sm">
-                    Recipient: {text(m.recipient, "Not configured")}
+                    {t("recipientValue", {
+                      v0: text(m.recipient, "Not configured"),
+                    })}
                   </p>
                   <p className="text-sm">
-                    Identifier: {text(m.identifier, "Not configured")}
+                    {t("identifierValue", {
+                      v0: text(m.identifier, "Not configured"),
+                    })}
                   </p>
                   <p className="text-sm text-muted-foreground">
-                    {text(m.instructions, "No custom instructions.")}
+                    {text(m.instructions, t("noCustomInstructions"))}
                   </p>
                 </div>
               </Panel>
@@ -179,13 +196,15 @@ export function SettingsView({ data }: { data: AdminData }) {
         </TabsContent>
         <TabsContent value="kitchen">
           <Panel
-            title="Equipment & estimates"
-            description="Initial defaults are assumptions. Replace them with measured, safe operating values."
+            title={t("equipmentEstimates")}
+            description={t(
+              "initialDefaultsAreAssumptionsReplaceThemWithMeasuredSafe",
+            )}
             actions={
               <OperationDialog
                 operation="kitchenSettings"
                 initial={s}
-                label="Edit kitchen"
+                label={t("editKitchen")}
               />
             }
           >
@@ -201,13 +220,15 @@ export function SettingsView({ data }: { data: AdminData }) {
         </TabsContent>
         <TabsContent value="policies">
           <Panel
-            title="Reservations, tracking & priority"
-            description="These rules apply to future orders. Historical order snapshots are preserved."
+            title={t("reservationsTrackingPriority")}
+            description={t(
+              "theseRulesApplyToFutureOrdersHistoricalOrderSnapshots",
+            )}
             actions={
               <OperationDialog
                 operation="policies"
                 initial={s}
-                label="Edit policies"
+                label={t("editPolicies")}
               />
             }
           >
@@ -220,21 +241,22 @@ export function SettingsView({ data }: { data: AdminData }) {
             ])}
             <Alert>
               <AlertDescription>
-                A declared transfer is never auto-released. Overdue review is
-                escalated for administrative resolution.
+                {t("aDeclaredTransferIsNeverAutoReleasedOverdueReview")}{" "}
               </AlertDescription>
             </Alert>
           </Panel>
         </TabsContent>
         <TabsContent value="brand">
           <Panel
-            title="Website & brand content"
-            description="The storefront must consume this public content to reflect these settings."
+            title={t("websiteBrandContent")}
+            description={t(
+              "theStorefrontMustConsumeThisPublicContentToReflect",
+            )}
             actions={
               <OperationDialog
                 operation="brand"
                 initial={publicContent}
-                label="Edit public content"
+                label={t("editPublicContent")}
               />
             }
           >
@@ -251,7 +273,7 @@ export function SettingsView({ data }: { data: AdminData }) {
                 <Item key={key}>
                   <ItemContent>
                     <ItemTitle>
-                      {key === "logo_url" ? "Logo" : label(key)}
+                      {key === "logo_url" ? t("logo") : label(key)}
                     </ItemTitle>
                     <ItemDescription>
                       {key === "logo_url" && publicContent[key] ? (
@@ -259,13 +281,13 @@ export function SettingsView({ data }: { data: AdminData }) {
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
                           src={text(publicContent[key])}
-                          alt="Business logo"
+                          alt={t("businessLogo")}
                           width={96}
                           height={96}
                           className="size-24 object-contain"
                         />
                       ) : (
-                        text(publicContent[key], "Not configured")
+                        text(publicContent[key], t("notConfigured"))
                       )}
                     </ItemDescription>
                   </ItemContent>
@@ -276,28 +298,28 @@ export function SettingsView({ data }: { data: AdminData }) {
         </TabsContent>
         <TabsContent value="messages">
           <TablePanel
-            title="Transactional messages"
-            description="No promotions or paid Meta templates. The mandatory Zelle safety warning cannot be removed by editing these texts."
+            title={t("transactionalMessages")}
+            description={t("noPromotionsOrPaidMetaTemplatesTheMandatoryZelle")}
             actions={
-              <OperationDialog operation="template" label="Add message" />
+              <OperationDialog operation="template" label={t("addMessage")} />
             }
           >
             <DataTable
               data={rows(c.templates)}
               columns={[
-                { key: "event_type", label: "Event" },
-                { key: "body", label: "Message" },
-                { key: "enabled", label: "Enabled", kind: "boolean" },
+                { key: "event_type", label: t("event"), kind: "label" },
+                { key: "body", label: t("message") },
+                { key: "enabled", label: t("enabled"), kind: "boolean" },
               ]}
-              actions={(t) => (
+              actions={(template) => (
                 <OperationDialog
                   operation="template"
                   initial={{
-                    p_event_type: t.event_type,
-                    p_body: t.body,
-                    p_enabled: t.enabled,
+                    p_event_type: template.event_type,
+                    p_body: template.body,
+                    p_enabled: template.enabled,
                   }}
-                  label="Edit message"
+                  label={t("editMessage")}
                 />
               )}
             />

@@ -1,4 +1,5 @@
 "use client";
+import { useTranslations } from "next-intl";
 import { useState, type InputHTMLAttributes } from "react";
 import {
   Combobox,
@@ -16,6 +17,7 @@ type Props = Omit<
   onChange: (value: string[]) => void;
 };
 export function TagInput({ value, onChange, ...props }: Props) {
+  const t = useTranslations("App");
   const [query, setQuery] = useState("");
   const text = query.trim();
   return (
@@ -37,7 +39,10 @@ export function TagInput({ value, onChange, ...props }: Props) {
           {(selected: string[]) => (
             <>
               {selected.map((item) => (
-                <ComboboxChip key={item} removeLabel={`Remove ${item}`}>
+                <ComboboxChip
+                  key={item}
+                  removeLabel={t("removeValue", { v0: item })}
+                >
                   {item}
                 </ComboboxChip>
               ))}

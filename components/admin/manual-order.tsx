@@ -1,22 +1,38 @@
 "use client";
+
+import { useAdminFormat } from "@/i18n/use-admin-format";
+import { useTranslations } from "next-intl";
 import { useState, useTransition, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { createManualOrder, quoteManualOrder } from "@/app/admin/actions";
 import {
-  rows,
-  record,
-  text,
-  number,
-  money,
-  type Row,
-} from "@/lib/admin/format";
-import { Choice, FormField } from "./controls";
+  createManualOrder,
+  quoteManualOrder,
+  getManualOrderCatalog,
+  findManualCustomer,
+} from "@/app/admin/actions";
+import { rows, record, text, number, type Row } from "@/lib/admin/format";
+import { OrderComboEditor } from "./order-combo-editor";
+import {
+  completeLine,
+  stockShortages,
+  type CartLine,
+} from "@/lib/admin/cart-inventory";
+import {
+  Item,
+  ItemGroup,
+  ItemContent,
+  ItemTitle,
+  ItemDescription,
+  ItemActions,
+} from "@/components/ui/item";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   FormOverlay,
   FormOverlayBody,
   FormOverlayFooter,
 } from "./form-overlay";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { PhoneInput } from "./phone-input";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Add01Icon } from "@hugeicons/core-free-icons";
@@ -34,13 +50,14 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "@/components/ui/toast";
-type CartLine = {
-  id: string;
-  combo_id: string;
-  quantity: number;
-  slots: Record<string, string[]>;
-};
-export function ManualOrder({ configuration }: { configuration: Row }) {
+export function ManualOrder({
+  configuration,
+  stayInWorkspace = false,
+}: {
+  configuration: Row;
+  stayInWorkspace?: boolean;
+}) {
+  const t = useTranslations("App");
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   return (
@@ -49,8 +66,8 @@ export function ManualOrder({ configuration }: { configuration: Row }) {
       onOpenChange={setOpen}
       pending={saving}
       long
-      title="New manual order"
-      description="Enter the customer and combo selections together, then review the exact quote before creating the order."
+      title={t("newManualOrder")}
+      description={t("manualOrderDescription")}
       trigger={
         <Button>
           <HugeiconsIcon
@@ -58,13 +75,14 @@ export function ManualOrder({ configuration }: { configuration: Row }) {
             data-icon="inline-start"
             aria-hidden="true"
           />
-          New manual order
+          {t("newManualOrder")}{" "}
         </Button>
       }
     >
       {open && (
         <Composer
           configuration={configuration}
+          stayInWorkspace={stayInWorkspace}
           onComplete={() => setOpen(false)}
           onPendingChange={setSaving}
         />
@@ -72,209 +90,57 @@ export function ManualOrder({ configuration }: { configuration: Row }) {
     </FormOverlay>
   );
 }
-function ComboLineEditor({
-  line,
-  combos,
-  products,
-  onChange,
-}: {
-  line: CartLine;
-  combos: Row[];
-  products: Row[];
-  onChange: (line: CartLine) => void;
-}) {
-  const [section, setSection] = useState("combo");
-  const [page, setPage] = useState(0);
-  const combo = combos.find((c) => c.id === line.combo_id);
-  const groups = rows(combo?.groups).filter(
-    (g) => g.selection_mode === "customer",
-  );
-  const group = groups.find((g) => g.id === section);
-  const slots = line.slots[section] ?? [];
-  const sections = [
-    { value: "combo", label: "Combo type & quantity" },
-    ...groups.map((g) => ({
-      value: text(g.id),
-      label: `${text(g.name)} · ${(line.slots[text(g.id)] ?? []).filter(Boolean).length}/${number(g.quantity)} selected`,
-    })),
-  ];
-  return (
-    <FieldGroup>
-      <Field>
-        <FieldLabel>Configure this combo</FieldLabel>
-        <Choice
-          label="Combo section"
-          options={sections}
-          value={group ? section : "combo"}
-          onChange={(v) => {
-            setSection(v);
-            setPage(0);
-          }}
-        />
-      </Field>
-      {!group ? (
-        <>
-          <Field>
-            <FieldLabel>Combo type</FieldLabel>
-            <Choice
-              label="Combo type"
-              value={line.combo_id}
-              options={combos.map((c) => ({
-                value: text(c.id),
-                label: `${text(c.name)} · ${money(c.base_price_cents)}`,
-              }))}
-              onChange={(id) => {
-                const c = combos.find((c) => c.id === id);
-                onChange({
-                  ...line,
-                  combo_id: id,
-                  slots: Object.fromEntries(
-                    rows(c?.groups)
-                      .filter((g) => g.selection_mode === "customer")
-                      .map((g) => [
-                        text(g.id),
-                        Array(number(g.quantity)).fill(""),
-                      ]),
-                  ),
-                });
-                setSection("combo");
-              }}
-            />
-          </Field>
-          <FormField
-            spec={{
-              key: "quantity",
-              label: "Number of identical combos",
-              kind: "integer",
-              required: true,
-              min: 1,
-              max: 50,
-            }}
-            value={line.quantity}
-            onChange={(value) => onChange({ ...line, quantity: Number(value) })}
-          />
-          {groups.length > 0 && (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setSection(text(groups[0].id))}
-            >
-              Choose {text(groups[0].name).toLowerCase()}
-            </Button>
-          )}
-          {rows(combo?.groups)
-            .filter((g) => g.selection_mode === "fixed")
-            .map((g) => (
-              <p key={text(g.id)} className="text-sm text-muted-foreground">
-                {number(g.quantity)} × {text(g.name)} included automatically
-              </p>
-            ))}
-        </>
-      ) : (
-        <FieldSet>
-          <FieldLegend variant="label" className="sr-only">
-            {text(group.name)}
-          </FieldLegend>
-          <FieldDescription>
-            {group.allow_repeats
-              ? "Repeated flavors are allowed."
-              : "Choose different options in this group."}
-          </FieldDescription>
-          <FieldGroup>
-            {slots.slice(page * 4, page * 4 + 4).map((value, i) => {
-              const slot = page * 4 + i;
-              return (
-                <Field key={slot}>
-                  <FieldLabel>
-                    {text(group.name)} {slot + 1}
-                  </FieldLabel>
-                  <Choice
-                    label={`${text(group.name)} ${slot + 1}`}
-                    value={value}
-                    options={rows(group.options)
-                      .map((o) => products.find((p) => p.id === o.product_id))
-                      .filter(
-                        (p): p is Row => !!p && !!p.active && !p.archived_at,
-                      )
-                      .map((p) => ({ value: text(p.id), label: text(p.name) }))}
-                    onChange={(id) =>
-                      onChange({
-                        ...line,
-                        slots: {
-                          ...line.slots,
-                          [section]: slots.map((v, index) =>
-                            index === slot ? id : v,
-                          ),
-                        },
-                      })
-                    }
-                  />
-                </Field>
-              );
-            })}
-            {slots.length > 4 && (
-              <div className="flex items-center justify-between gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={page === 0}
-                  onClick={() => setPage(page - 1)}
-                >
-                  Previous options
-                </Button>
-                <span className="text-sm">
-                  {page + 1} / {Math.ceil(slots.length / 4)}
-                </span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={(page + 1) * 4 >= slots.length}
-                  onClick={() => setPage(page + 1)}
-                >
-                  Next options
-                </Button>
-              </div>
-            )}
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                const index = groups.findIndex((g) => g.id === section);
-                setSection(
-                  index < groups.length - 1
-                    ? text(groups[index + 1].id)
-                    : "combo",
-                );
-                setPage(0);
-              }}
-            >
-              {groups.findIndex((g) => g.id === section) < groups.length - 1
-                ? "Next selection group"
-                : "Back to combo details"}
-            </Button>
-          </FieldGroup>
-        </FieldSet>
-      )}
-    </FieldGroup>
-  );
-}
 function Composer({
   configuration,
+  stayInWorkspace,
   onComplete,
   onPendingChange,
 }: {
   configuration: Row;
+  stayInWorkspace: boolean;
   onComplete: () => void;
   onPendingChange: (value: boolean) => void;
 }) {
+  const { money } = useAdminFormat();
+  const t = useTranslations("App");
   const router = useRouter();
-  const combos = rows(configuration.combos).filter(
-    (c) => c.active && !c.archived_at,
-  );
-  const products = rows(configuration.products);
-  const methods = rows(configuration.payment_methods).filter((m) => m.enabled);
+  const [catalog, setCatalog] = useState(configuration);
+  const [inventoryReady, setInventoryReady] = useState(false);
+  const [inventoryError, setInventoryError] = useState(false);
+  const [catalogRequest, setCatalogRequest] = useState(0);
+  const catalogRevision = useRef("");
+  const [draft, setDraft] = useState<CartLine | null>(null);
+  const combos = rows(catalog.combos).filter((c) => c.active && !c.archived_at);
+  const products = rows(catalog.products);
+  const methods = rows(catalog.payment_methods).filter((m) => m.enabled);
   const [lines, setLines] = useState<CartLine[]>([]);
   const [phone, setPhone] = useState("");
+  const [customerName, setCustomerName] = useState("");
+  const [savedCustomer, setSavedCustomer] = useState<Row>({});
+  const [lookupError, setLookupError] = useState(false);
+  const nameEdited = useRef(false);
+  useEffect(() => {
+    if (!/^\+[1-9][0-9]{7,14}$/.test(phone)) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const result = await findManualCustomer(phone);
+        if (!active) return;
+        setLookupError(!result.ok);
+        if (result.ok) {
+          const customer = record(result.data);
+          setSavedCustomer(customer);
+          if (!nameEdited.current) setCustomerName(text(customer.name, ""));
+        }
+      } catch {
+        if (active) setLookupError(true);
+      }
+    }, 300);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [phone]);
   const [method, setMethod] = useState(text(methods[0]?.code, ""));
   const [quote, setQuote] = useState<Row>({});
   const [approved, setApproved] = useState(false);
@@ -289,14 +155,13 @@ function Composer({
   const showError = (description: string) =>
     toast.add({
       type: "error",
-      title: "Unable to complete the order",
+      title: t("unableToCompleteTheOrder"),
       description,
     });
   const [pending, startTransition] = useTransition();
   const [key, setKey] = useState(() => crypto.randomUUID());
   const [phase, setPhase] = useState(0);
-  const [lineIndex, setLineIndex] = useState(0);
-  const [reviewPage, setReviewPage] = useState(0);
+
   const stepStatus = useRef<HTMLParagraphElement>(null);
   const [token] = useState(() =>
     btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
@@ -335,16 +200,13 @@ function Composer({
       try {
         const result = await quoteManualOrder(items());
         if (!result.ok) {
-          showError(
-            result.error ?? "Complete every combo and selection group.",
-          );
+          showError(result.error ?? t("completeEveryComboAndSelectionGroup"));
           return;
         }
         setQuote(record(result.data));
-        setReviewPage(0);
         setPhase(1);
       } catch {
-        showError("Unable to load a current quote. Try again.");
+        showError(t("unableToLoadACurrentQuoteTryAgain"));
       }
     });
   const save = () =>
@@ -353,14 +215,17 @@ function Composer({
       try {
         const result = await createManualOrder(key, {
           p_phone: phone,
+          p_customer_name:
+            nameEdited.current || savedCustomer.id ? customerName : undefined,
           p_items: items(),
           p_payment_method: method,
           p_quote_fingerprint: quote.fingerprint,
           p_tracking_token: token,
         });
         if (!result.ok) {
-          showError(result.error ?? "Unable to create the order.");
-          if (result.error?.includes("Quote changed")) {
+          showError(result.error ?? t("unableToCreateTheOrder"));
+          setCatalogRequest((n) => n + 1);
+          if (result.errorCode === "quote_changed") {
             setApproved(false);
             setQuote({});
             setPhase(0);
@@ -369,213 +234,372 @@ function Composer({
         }
         toast.add({
           type: "success",
-          title: "Order created",
-          description:
-            "Cash requires acceptance. Zelle still requires bank verification.",
+          title: t("orderCreated"),
+          description: t(
+            "cashRequiresAcceptanceZelleStillRequiresBankVerification",
+          ),
         });
-        router.push(`/admin/orders/${text(record(result.data).order_id)}`);
+        if (stayInWorkspace) router.refresh();
+        else router.push(`/admin/orders/${text(record(result.data).order_id)}`);
         onComplete();
       } catch {
-        showError(
-          "Connection interrupted. Retry this unchanged order to reuse the same request key.",
-        );
+        showError(t("connectionInterruptedRetryThisUnchangedOrderToReuseThe"));
       } finally {
         onPendingChange(false);
       }
     });
-  const active = Math.min(lineIndex, Math.max(0, lines.length - 1));
-  const line = lines[active];
+  // Form drafts intentionally block route refreshes. Refresh stock independently,
+  // preserving customer details and selections while another operator sells stock.
+  useEffect(() => {
+    let active = true;
+    let loading = false;
+    const refresh = async () => {
+      if (loading || document.visibilityState !== "visible") return;
+      loading = true;
+      try {
+        const result = await getManualOrderCatalog();
+        if (!active) return;
+        if (!result.ok) throw new Error("Catalog unavailable");
+        const next = record(result.data);
+        // Stock changes do not change the approved price; catalog changes do.
+        const revision = JSON.stringify([
+          next.combos,
+          next.payment_methods,
+          rows(next.products).map(({ available: _stock, ...p }) => p),
+        ]);
+        if (catalogRevision.current && catalogRevision.current !== revision) {
+          setQuote({});
+          setApproved(false);
+          setPhase(0);
+        }
+        catalogRevision.current = revision;
+        setCatalog(next);
+        setInventoryReady(true);
+        setInventoryError(false);
+      } catch {
+        if (active) {
+          setInventoryReady(false);
+          setInventoryError(true);
+        }
+      } finally {
+        loading = false;
+      }
+    };
+    void refresh();
+    const timer = setInterval(refresh, 15000);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("churru:inventory-changed", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("churru:inventory-changed", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [catalogRequest]);
+  const shortages = stockShortages(lines, combos, products);
+  const totalQuantity = lines.reduce((total, line) => total + line.quantity, 0);
+  const orderValid =
+    inventoryReady &&
+    !savedCustomer.blocked &&
+    totalQuantity <= 50 &&
+    lines.every((line) => completeLine(line, combos, products)) &&
+    !shortages.length;
   const quoteItems = rows(quote.items);
   return (
-    <form
-      ref={form}
-      noValidate
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (phase === 0) {
-          const nextErrors: Record<string, string> = {};
-          if (!/^\+[1-9][0-9]{7,14}$/.test(phone))
-            nextErrors.phone =
-              "Enter a valid phone number for the selected country.";
-          if (methods.length && !method)
-            nextErrors.method = "Choose an enabled payment method.";
-          setErrors(nextErrors);
-          if (Object.keys(nextErrors).length) return;
-          if (!lines.length) {
-            showError("Add at least one combo and complete its selections.");
-            return;
-          }
-          if (!methods.length) {
-            showError(
-              "Enable a payment method in Settings before creating an order.",
-            );
-            return;
-          }
-          if (!combos.length) {
-            showError(
-              "Activate a complete combo in Combos before creating an order.",
-            );
-            return;
-          }
-          review();
-        } else if (approved) save();
-      }}
-      className="flex min-h-0 flex-1 flex-col overflow-clip"
-    >
-      <FormOverlayBody>
-        <fieldset disabled={pending} className="flex min-w-0 flex-col gap-5">
-          <p
-            ref={stepStatus}
-            tabIndex={-1}
-            className="sr-only"
-            aria-live="polite"
-            data-slot="form-step-status"
-          >
-            Step {phase + 1} of 2:{" "}
-            {["Order details", "Review & approval"][phase]}
-          </p>
-          {phase === 0 && (
-            <FieldGroup>
-              <Field data-invalid={!!errors.phone}>
-                <FieldLabel htmlFor="manual-phone">WhatsApp phone</FieldLabel>
-                <PhoneInput
-                  id="manual-phone"
-                  name="p_phone"
-                  aria-invalid={!!errors.phone}
-                  aria-describedby={`manual-phone-help${errors.phone ? " manual-phone-error" : ""}`}
-                  value={phone}
-                  onChange={(value) => {
-                    setPhone(value);
-                    if (errors.phone && /^\+[1-9][0-9]{7,14}$/.test(value))
-                      setErrors(({ phone: _phone, ...remaining }) => remaining);
-                    changed();
-                  }}
-                  required
-                />
-                <FieldDescription id="manual-phone-help">
-                  Choose the country code, then enter the national phone number.
-                  You can also paste a full international number.
-                </FieldDescription>
-                {errors.phone && (
-                  <FieldError id="manual-phone-error">
-                    {errors.phone}
-                  </FieldError>
+    <>
+      <form
+        ref={form}
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!inventoryReady || !orderValid || draft) return;
+          if (phase === 0) {
+            const nextErrors: Record<string, string> = {};
+            if (!/^\+[1-9][0-9]{7,14}$/.test(phone))
+              nextErrors.phone = t(
+                "enterAValidPhoneNumberForTheSelectedCountry",
+              );
+            if (methods.length && !method)
+              nextErrors.method = t("chooseAnEnabledPaymentMethod");
+            setErrors(nextErrors);
+            if (Object.keys(nextErrors).length) return;
+            if (!lines.length) {
+              showError(t("addAtLeastOneComboAndCompleteItsSelections"));
+              return;
+            }
+            if (!methods.length) {
+              showError(t("enableAPaymentMethodInSettingsBeforeCreatingAn"));
+              return;
+            }
+            if (!combos.length) {
+              showError(t("activateACompleteComboInCombosBeforeCreatingAn"));
+              return;
+            }
+            review();
+          } else if (approved) save();
+        }}
+        className="flex min-h-0 flex-1 flex-col overflow-clip"
+      >
+        <FormOverlayBody>
+          {!inventoryReady && (
+            <Alert>
+              <AlertDescription>
+                {inventoryError
+                  ? t("inventoryLoadFailed")
+                  : t("loadingInventory")}
+                {inventoryError && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setCatalogRequest((n) => n + 1)}
+                  >
+                    {t("retry")}
+                  </Button>
                 )}
-              </Field>
-              <FieldSet>
-                <FieldLegend id="manual-method-label" variant="label">
-                  Payment method
-                </FieldLegend>
-                <FieldDescription id="manual-method-help">
-                  Cash is collected at pickup; Zelle requires verification
-                  against actual received funds.
-                </FieldDescription>
-                <RadioGroup
-                  aria-labelledby="manual-method-label"
-                  aria-invalid={!!errors.method}
-                  aria-describedby={`manual-method-help${errors.method ? " manual-method-error" : ""}`}
-                  value={method}
-                  onValueChange={(value) => {
-                    setMethod(value);
-                    changed();
-                  }}
-                >
-                  {methods.map((m) => (
-                    <Field key={text(m.code)} orientation="horizontal">
-                      <RadioGroupItem
-                        value={text(m.code)}
-                        id={`manual-${text(m.code)}`}
-                      />
-                      <FieldLabel htmlFor={`manual-${text(m.code)}`}>
-                        {m.code === "zelle" ? "Zelle" : "Cash at pickup"}
-                      </FieldLabel>
-                    </Field>
-                  ))}
-                </RadioGroup>
-                {errors.method && (
-                  <FieldError id="manual-method-error">
-                    {errors.method}
-                  </FieldError>
-                )}
-              </FieldSet>
-
-              {lines.length > 0 && (
-                <Field>
-                  <FieldLabel>
-                    Editing combo {active + 1} of {lines.length}
+              </AlertDescription>
+            </Alert>
+          )}
+          {!!shortages.length && inventoryReady && (
+            <Alert variant="destructive">
+              <AlertDescription>
+                {t("orderInventoryChanged")}{" "}
+                {shortages
+                  .map(([id]) => text(products.find((p) => p.id === id)?.name))
+                  .join(", ")}
+              </AlertDescription>
+            </Alert>
+          )}
+          <fieldset disabled={pending} className="flex min-w-0 flex-col gap-5">
+            <p
+              ref={stepStatus}
+              tabIndex={-1}
+              className="sr-only"
+              aria-live="polite"
+              data-slot="form-step-status"
+            >
+              {t("stepValueOf2Value", {
+                v0: phase + 1,
+                v1: ["Order details", "Review & approval"][phase],
+              })}
+            </p>
+            {phase === 0 && (
+              <FieldGroup>
+                <Field data-invalid={!!errors.phone}>
+                  <FieldLabel htmlFor="manual-phone">
+                    {t("whatsappPhone")}
                   </FieldLabel>
-                  <Choice
-                    label="Choose combo to edit"
-                    value={String(active)}
-                    options={lines.map((line, index) => ({
-                      value: String(index),
-                      label: `${index + 1}. ${text(combos.find((c) => c.id === line.combo_id)?.name, "New combo")} × ${line.quantity}`,
-                    }))}
-                    onChange={(value) => setLineIndex(Number(value))}
+                  <PhoneInput
+                    id="manual-phone"
+                    name="p_phone"
+                    aria-invalid={!!errors.phone}
+                    aria-describedby={`manual-phone-help${errors.phone ? " manual-phone-error" : ""}`}
+                    value={phone}
+                    onChange={(value) => {
+                      setPhone(value);
+                      setCustomerName("");
+                      setSavedCustomer({});
+                      setLookupError(false);
+                      nameEdited.current = false;
+                      if (errors.phone && /^\+[1-9][0-9]{7,14}$/.test(value))
+                        setErrors(
+                          ({ phone: _phone, ...remaining }) => remaining,
+                        );
+                      changed();
+                    }}
+                    required
                   />
+                  <FieldDescription id="manual-phone-help">
+                    {t("chooseTheCountryCodeThenEnterTheNationalPhone")}{" "}
+                  </FieldDescription>
+                  {errors.phone && (
+                    <FieldError id="manual-phone-error">
+                      {errors.phone}
+                    </FieldError>
+                  )}
                 </Field>
-              )}
-              {line && (
-                <>
-                  <ComboLineEditor
-                    key={line.id}
-                    line={line}
-                    combos={combos}
-                    products={products}
-                    onChange={(next) => {
-                      setLines((all) =>
-                        all.map((l, i) => (i === active ? next : l)),
-                      );
+                <Field>
+                  <FieldLabel htmlFor="manual-customer-name">
+                    {t("customerName")}
+                  </FieldLabel>
+                  <Input
+                    id="manual-customer-name"
+                    name="p_customer_name"
+                    value={customerName}
+                    maxLength={120}
+                    autoComplete="name"
+                    onChange={(e) => {
+                      nameEdited.current = true;
+                      setCustomerName(e.target.value);
                       changed();
                     }}
                   />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={() => {
-                      setLines((all) => all.filter((_, i) => i !== active));
-                      setLineIndex(Math.max(0, active - 1));
+                  <FieldDescription>
+                    {lookupError
+                      ? t("customerLookupFailed")
+                      : savedCustomer.id
+                        ? t("customerFound")
+                        : t("customerNameHelp")}
+                  </FieldDescription>
+                </Field>
+                {savedCustomer.blocked && (
+                  <Alert variant="destructive">
+                    <AlertDescription>{t("customerBlocked")}</AlertDescription>
+                  </Alert>
+                )}
+                <FieldSet>
+                  <FieldLegend id="manual-method-label" variant="label">
+                    {t("paymentMethod")}{" "}
+                  </FieldLegend>
+                  <FieldDescription id="manual-method-help">
+                    {t(
+                      "cashIsCollectedAtPickupZelleRequiresVerificationAgainst",
+                    )}{" "}
+                  </FieldDescription>
+                  <RadioGroup
+                    aria-labelledby="manual-method-label"
+                    aria-invalid={!!errors.method}
+                    aria-describedby={`manual-method-help${errors.method ? " manual-method-error" : ""}`}
+                    value={method}
+                    onValueChange={(value) => {
+                      setMethod(value);
                       changed();
                     }}
                   >
-                    Remove this combo
+                    {methods.map((m) => (
+                      <Field key={text(m.code)} orientation="horizontal">
+                        <RadioGroupItem
+                          value={text(m.code)}
+                          id={`manual-${text(m.code)}`}
+                        />
+                        <FieldLabel htmlFor={`manual-${text(m.code)}`}>
+                          {m.code === "zelle" ? t("zelle") : t("cashAtPickup")}
+                        </FieldLabel>
+                      </Field>
+                    ))}
+                  </RadioGroup>
+                  {errors.method && (
+                    <FieldError id="manual-method-error">
+                      {errors.method}
+                    </FieldError>
+                  )}
+                </FieldSet>
+
+                <FieldSet>
+                  <FieldLegend variant="label">{t("orderCombos")}</FieldLegend>
+                  <ItemGroup>
+                    {lines.map((line) => {
+                      const combo = combos.find((c) => c.id === line.combo_id);
+                      const invalid = !completeLine(line, combos, products);
+                      return (
+                        <Item key={line.id} variant="outline">
+                          <ItemContent className="min-w-0">
+                            <ItemTitle>
+                              {line.quantity} × {text(combo?.name)}
+                            </ItemTitle>
+                            <ItemDescription className="line-clamp-none">
+                              {rows(combo?.groups)
+                                .map((g) => {
+                                  const selected =
+                                    g.selection_mode === "fixed"
+                                      ? Array(number(g.quantity)).fill(
+                                          text(rows(g.options)[0]?.product_id),
+                                        )
+                                      : (line.slots[text(g.id)] ?? []);
+                                  const counts = selected.reduce<
+                                    Record<string, number>
+                                  >(
+                                    (all, id) => ({
+                                      ...all,
+                                      [id]: (all[id] ?? 0) + 1,
+                                    }),
+                                    {},
+                                  );
+                                  return `${text(g.name)}: ${Object.entries(
+                                    counts,
+                                  )
+                                    .map(
+                                      ([id, qty]) =>
+                                        `${qty} × ${text(products.find((p) => p.id === id)?.name)}`,
+                                    )
+                                    .join(", ")}`;
+                                })
+                                .join(" · ")}
+                            </ItemDescription>
+                            {invalid && (
+                              <ItemDescription>
+                                {t("orderInventoryChanged")}
+                              </ItemDescription>
+                            )}
+                          </ItemContent>
+                          <ItemActions className="flex-wrap">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setDraft(structuredClone(line))}
+                            >
+                              {t("editCombo")}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              aria-label={t("removeComboNamed", {
+                                v0: text(combo?.name),
+                              })}
+                              onClick={() => {
+                                setLines((all) =>
+                                  all.filter((l) => l.id !== line.id),
+                                );
+                                changed();
+                              }}
+                            >
+                              {t("remove")}
+                            </Button>
+                          </ItemActions>
+                        </Item>
+                      );
+                    })}
+                  </ItemGroup>
+                  {!lines.length && (
+                    <FieldDescription>
+                      {t("addComboToStartOrder")}
+                    </FieldDescription>
+                  )}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={
+                      !combos.length || !inventoryReady || totalQuantity >= 50
+                    }
+                    onClick={() =>
+                      setDraft({
+                        id: crypto.randomUUID(),
+                        combo_id: "",
+                        quantity: 1,
+                        slots: {},
+                      })
+                    }
+                  >
+                    <HugeiconsIcon
+                      icon={Add01Icon}
+                      data-icon="inline-start"
+                      aria-hidden="true"
+                    />
+                    {t("addCombo")}
                   </Button>
-                </>
-              )}
-              <Button
-                type="button"
-                variant="outline"
-                disabled={!combos.length}
-                onClick={() => {
-                  setLines((all) => [
-                    ...all,
-                    {
-                      id: crypto.randomUUID(),
-                      combo_id: "",
-                      quantity: 1,
-                      slots: {},
-                    },
-                  ]);
-                  setLineIndex(lines.length);
-                  changed();
-                }}
-              >
-                Add combo
-              </Button>
-              <FieldDescription>
-                Complete each combo and its selection groups before reviewing
-                the current total.
-              </FieldDescription>
-            </FieldGroup>
-          )}
-          {phase === 1 && (
-            <FieldGroup>
-              <p className="text-sm">
-                {phone} · {method.toUpperCase()}
-              </p>
-              {quoteItems
-                .slice(reviewPage * 2, reviewPage * 2 + 2)
-                .map((item, index) => (
+                </FieldSet>
+              </FieldGroup>
+            )}
+            {phase === 1 && (
+              <FieldGroup>
+                <p className="text-sm">
+                  {phone} · {method.toUpperCase()}
+                </p>
+                {quoteItems.map((item, index) => (
                   <div
                     key={index}
                     className="flex flex-col gap-2 rounded-lg border p-4"
@@ -595,67 +619,69 @@ function Composer({
                     </p>
                   </div>
                 ))}
-              {quoteItems.length > 2 && (
-                <div className="flex justify-between gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={reviewPage === 0}
-                    onClick={() => setReviewPage(reviewPage - 1)}
-                  >
-                    Previous combos
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={(reviewPage + 1) * 2 >= quoteItems.length}
-                    onClick={() => setReviewPage(reviewPage + 1)}
-                  >
-                    Next combos
-                  </Button>
+                <div className="flex items-center justify-between">
+                  <span>{t("totalIncludingTax")}</span>
+                  <Badge>{money(quote.total_cents)}</Badge>
                 </div>
-              )}
-              <div className="flex items-center justify-between">
-                <span>Total including tax</span>
-                <Badge>{money(quote.total_cents)}</Badge>
-              </div>
-              <Field orientation="horizontal">
-                <Checkbox
-                  id="approve-manual"
-                  checked={approved}
-                  onCheckedChange={(value) => setApproved(Boolean(value))}
-                />
-                <FieldLabel htmlFor="approve-manual">
-                  The customer approved this exact selection and total.
-                </FieldLabel>
-              </Field>
-            </FieldGroup>
-          )}
-        </fieldset>
-      </FormOverlayBody>
-      <FormOverlayFooter>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={pending}
-          onClick={() => {
-            if (phase === 0) {
-              onComplete();
-              return;
-            }
-            setApproved(false);
-            setPhase(0);
-          }}
-        >
-          {phase === 0 ? "Cancel" : "Back to order"}
-        </Button>
-        <Button type="submit" disabled={pending || (phase === 1 && !approved)}>
-          {pending && <Spinner data-icon="inline-start" />}
-          {phase === 0
-            ? "Review current total"
-            : "Create order and reserve inventory"}
-        </Button>
-      </FormOverlayFooter>
-    </form>
+                <Field orientation="horizontal">
+                  <Checkbox
+                    id="approve-manual"
+                    checked={approved}
+                    onCheckedChange={(value) => setApproved(Boolean(value))}
+                  />
+                  <FieldLabel htmlFor="approve-manual">
+                    {t("theCustomerApprovedThisExactSelectionAndTotal")}{" "}
+                  </FieldLabel>
+                </Field>
+              </FieldGroup>
+            )}
+          </fieldset>
+        </FormOverlayBody>
+        <FormOverlayFooter>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={pending}
+            onClick={() => {
+              if (phase === 0) {
+                onComplete();
+                return;
+              }
+              setApproved(false);
+              setPhase(0);
+            }}
+          >
+            {phase === 0 ? t("cancel") : t("backToOrder")}
+          </Button>
+          <Button
+            type="submit"
+            disabled={pending || !orderValid || (phase === 1 && !approved)}
+          >
+            {pending && <Spinner data-icon="inline-start" />}
+            {phase === 0
+              ? t("reviewCurrentTotal")
+              : t("createOrderAndReserveInventory")}
+          </Button>
+        </FormOverlayFooter>
+      </form>
+      <OrderComboEditor
+        line={draft}
+        others={lines.filter((l) => l.id !== draft?.id)}
+        combos={combos}
+        products={products}
+        ready={inventoryReady}
+        onChange={setDraft}
+        onClose={() => setDraft(null)}
+        onSave={(next) => {
+          setLines((all) =>
+            all.some((l) => l.id === next.id)
+              ? all.map((l) => (l.id === next.id ? next : l))
+              : [...all, next],
+          );
+          changed();
+          setDraft(null);
+        }}
+      />
+    </>
   );
 }

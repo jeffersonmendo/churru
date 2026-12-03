@@ -1,0 +1,64 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+set local search_path=public,extensions;
+select no_plan();
+\ir fixtures/backend.inc
+
+select ok(not has_function_privilege('authenticated','api.admin_start_batch(text,integer,jsonb)','execute'),'Manual batch commands are retired');
+select ok(not has_function_privilege('authenticated','api.admin_complete_batch(text,uuid)','execute'),'Manual batch completion is retired');
+select ok(not has_function_privilege('anon','api.admin_find_customer(text)','execute'),'Anonymous callers cannot look up customers');
+select ok(not has_function_privilege('service_role','api.admin_save_customer(text,uuid,text,boolean)','execute'),'Backend key cannot impersonate customer administration');
+set local role authenticated;
+select pg_temp.owner_claims();
+select set_config('test.stage_order',api.admin_create_manual_order('stage-manual-001','+15550000001',pg_temp.items(),api.quote_cart(pg_temp.items())->>'fingerprint','cash',repeat('A',43),'Customer One')->>'order_id',true);
+select is(api.admin_find_customer('+15550000001')->>'name','Customer One','Manual checkout persists the editable customer identity');
+select set_config('test.customer',api.admin_find_customer('+15550000001')->>'id',true);
+select lives_ok($$select api.admin_accept_manual_cash('stage-accept-001',current_setting('test.stage_order')::uuid)$$,'Manual cash accepted');
+select lives_ok($$select api.admin_advance_order('stage-prepare-001',current_setting('test.stage_order')::uuid,'preparing')$$,'Preparing needs no basket assignment');
+select lives_ok($$select api.admin_advance_order('stage-prepare-001',current_setting('test.stage_order')::uuid,'preparing')$$,'Retrying preparation is idempotent');
+select throws_ok($$select api.admin_advance_order('stage-skip-001',current_setting('test.stage_order')::uuid,'ready')$$,'P0001','Invalid kitchen transition','Cannot skip packing');
+reset role;
+select is((select on_hand from churru_private.stock where product_id='20000000-0000-0000-0000-000000000001'),998,'Preparing consumes stock only once');
+-- Legacy partial assignments are evidence for the reported dead end, not repaired data.
+insert into churru_private.kitchen_batches(id,basket_number,capacity,expected_done_at,created_by)
+values ('e0000000-0000-0000-0000-000000000001',1,4,now()+interval '1 day','a0000000-0000-0000-0000-000000000001');
+insert into churru_private.kitchen_batch_items(batch_id,order_component_id,quantity)
+select 'e0000000-0000-0000-0000-000000000001',id,1 from churru_private.order_components where order_id=current_setting('test.stage_order')::uuid and category_slug='churros';
+select ok(churru_private.estimate_ready()<now()+interval '1 hour','Retired batch timing does not inflate capacity estimates');
+set local role authenticated;
+select pg_temp.owner_claims();
+select lives_ok($$select api.admin_advance_order('stage-pack-001',current_setting('test.stage_order')::uuid,'packing')$$,'Historical partial unfinished batches never block packing');
+select lives_ok($$select api.admin_advance_order('stage-ready-001',current_setting('test.stage_order')::uuid,'ready')$$,'Packing advances directly to ready');
+select throws_ok($$select api.admin_advance_order('stage-deliver-001',current_setting('test.stage_order')::uuid,'delivered')$$,'P0001','Collect outstanding payment before delivery','Payment protection remains on delivery');
+select ok(not (api.admin_get_kitchen() ? 'batches'),'Kitchen no longer presents a parallel batch workflow');
+select ok(not (api.admin_get_service()::text like '%assigned_quantity%'),'Service no longer depends on batch assignment quantities');
+select lives_ok($$select api.admin_save_customer('customer-edit-001',current_setting('test.customer')::uuid,'Edited Customer',false)$$,'Customer identity is editable');
+select lives_ok($$select api.admin_create_manual_order('stage-manual-001','+15550000001',pg_temp.items(),api.quote_cart(pg_temp.items())->>'fingerprint','cash',repeat('A',43),'Customer One')$$,'Retrying checkout returns the original order');
+select is(api.admin_find_customer('+15550000001')->>'name','Edited Customer','Checkout retry does not overwrite later customer edits');
+select set_config('test.zelle_order',api.admin_create_manual_order('stage-zelle-001','+15550000001',pg_temp.items(),api.quote_cart(pg_temp.items())->>'fingerprint','zelle',repeat('B',43))->>'order_id',true);
+select lives_ok($$select api.admin_record_zelle_declaration('stage-declare-001',current_setting('test.zelle_order')::uuid,'Different Payer',1500)$$,'Record reported payer');
+select is(api.admin_get_order(current_setting('test.zelle_order')::uuid)->'declarations'->0->>'payer_name','Different Payer','Reported sender is recorded on this transfer only');
+select is(api.admin_find_customer('+15550000001')->>'name','Edited Customer','Reported payer does not replace the customer identity');
+select ok(api.admin_get_order(current_setting('test.zelle_order')::uuid)->'customer'->>'last_verified_payer' is null,'A declaration is never saved as a verified payer');
+select is((select o->>'status' from jsonb_array_elements(api.admin_get_service()->'orders') o where o->>'id'=current_setting('test.zelle_order')),'payment_review','Recording a sender does not verify funds');
+select lives_ok($$select api.admin_save_customer('customer-block-001',current_setting('test.customer')::uuid,'Edited Customer',true)$$,'Customer can be blocked');
+select throws_ok($$select api.admin_create_manual_order('stage-blocked-001','+15550000001',pg_temp.items(),api.quote_cart(pg_temp.items())->>'fingerprint','cash',repeat('C',43),'Should Roll Back')$$,'P0001','Customer is blocked','Blocked customers cannot place a manual order');
+select is(api.admin_find_customer('+15550000001')->>'name','Edited Customer','Rejected checkout rolls back customer edits');
+select lives_ok($$select api.admin_record_payment('stage-collect-001',current_setting('test.stage_order')::uuid,1500)$$,'Blocking does not prevent collecting an existing order');
+select lives_ok($$select api.admin_advance_order('stage-deliver-paid-001',current_setting('test.stage_order')::uuid,'delivered')$$,'Blocking does not strand existing accepted orders');
+reset role;
+set local role service_role;
+set local request.jwt.claims='{"role":"service_role"}';
+select throws_ok($$select pg_temp.checkout('stage-blocked-bot-001',repeat('D',43))$$,'P0001','Customer is blocked','Shared checkout blocks bot orders too');
+reset role;
+set local role authenticated;
+select pg_temp.owner_claims();
+select lives_ok($$select api.admin_save_customer('customer-unblock-001',current_setting('test.customer')::uuid,'Edited Customer',false)$$,'Customer can be unblocked');
+select lives_ok($$select api.admin_create_manual_order('stage-new-001','+15550000001',pg_temp.items(),api.quote_cart(pg_temp.items())->>'fingerprint','cash',repeat('E',43))$$,'Unblocking restores checkout');
+set local request.jwt.claims='{"role":"authenticated","sub":"a0000000-0000-0000-0000-000000000002"}';
+select throws_ok($$select api.admin_find_customer('+15550000001')$$,'42501','Staff permission required','Kitchen cannot look up private customers');
+select throws_ok($$select api.admin_save_customer('customer-forbidden-001',current_setting('test.customer')::uuid,'Forbidden',false)$$,'42501','Staff permission required','Kitchen cannot edit or block customers');
+select ok(not (api.admin_get_kitchen()::text ~ 'whatsapp_phone|payer|tracking|balance_due'),'Kitchen board does not leak customer or bank data');
+reset role;
+select * from finish();
+rollback;

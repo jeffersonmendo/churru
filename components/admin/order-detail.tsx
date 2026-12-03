@@ -1,4 +1,7 @@
 "use client";
+
+import { useAdminFormat } from "@/i18n/use-admin-format";
+import { useTranslations } from "next-intl";
 import Link from "next/link";
 import {
   record,
@@ -6,8 +9,6 @@ import {
   text,
   number,
   dollars,
-  money,
-  dateTime,
   businessDate,
   type Row,
 } from "@/lib/admin/format";
@@ -26,24 +27,23 @@ import {
 } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
 import { toast } from "@/components/ui/toast";
+import { OrderTableActions } from "./order-actions";
+import {
+  declarationPayerName,
+  declarationAmount,
+  transferAction,
+} from "@/lib/admin/service";
+import { ProductThumbnail } from "./product-thumbnail";
+
 export function OrderDetail({ order: o }: { order: Row }) {
+  const { money, dateTime, label } = useAdminFormat();
+  const t = useTranslations("App");
   const customer = record(o.customer);
   const token = record(o.tracking);
   const refundPolicy = record(o.refund_policy);
   const active = ["awaiting_payment", "payment_review", "confirmed"].includes(
     text(o.status),
   );
-  const stage = text(o.kitchen_status);
-  const next =
-    stage === "queued"
-      ? "preparing"
-      : stage === "preparing"
-        ? "packing"
-        : stage === "packing"
-          ? "ready"
-          : stage === "ready"
-            ? "delivered"
-            : null;
   return (
     <>
       <Button
@@ -52,86 +52,70 @@ export function OrderDetail({ order: o }: { order: Row }) {
         nativeButton={false}
         render={<Link href="/admin/orders" />}
       >
-        Back to orders
+        {t("backToOrders")}{" "}
       </Button>
       <PageHeading
-        title={`Order #${text(o.order_number)}`}
-        description={`${text(customer.whatsapp_phone)} · ${text(o.source)} · received ${dateTime(o.created_at)}`}
-        actions={
-          <>
-            {o.source === "manual" &&
-              o.payment_method === "cash" &&
-              o.status === "awaiting_payment" && (
-                <OperationDialog
-                  operation="manualCash"
-                  initial={{ p_order: o.id }}
-                  label="Accept cash order"
-                />
-              )}
-            {o.status === "payment_review" && (
-              <OperationDialog
-                operation="review"
-                initial={{ p_order: o.id }}
-                label="Resolve payment"
-              />
-            )}
-            {o.status === "confirmed" && next && (
-              <OperationDialog
-                operation="advance"
-                initial={{ p_order: o.id, p_target: next }}
-                label={`Mark ${next}`}
-                variant="default"
-              />
-            )}
-          </>
-        }
+        title={t("orderValue", { v0: text(o.order_number) })}
+        description={t("receivedDetails", {
+          phone: text(customer.whatsapp_phone),
+          source: label(o.source),
+          date: dateTime(o.created_at),
+        })}
+        actions={<OrderTableActions order={o} />}
       />
       <div className="flex flex-wrap gap-2">
         <StatusBadge value={o.status} />
         <StatusBadge value={o.kitchen_status} />
         <StatusBadge value={o.payment_status} />
         <Badge variant="outline">{text(o.payment_method)}</Badge>
-        {o.arrived_at && <Badge>Customer arrived</Badge>}
+        {o.arrived_at && <Badge>{t("customerArrived")}</Badge>}
       </div>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Metric
-          label="Order total"
+          label={t("orderTotal")}
           value={o.total_cents}
-          hint={`${money(o.tax_cents)} tax included in total`}
+          hint={t("taxIncluded", { amount: money(o.tax_cents) })}
         />
         <Metric
-          label="Actual received funds"
+          label={t("actualReceivedFunds")}
           value={o.received_cents}
-          hint={`${money(o.refunded_cents)} refunded`}
+          hint={t("refundedAmount", { amount: money(o.refunded_cents) })}
         />
         <Metric
-          label="Outstanding payment"
+          label={t("outstandingPayment")}
           value={o.balance_due_cents}
-          hint="Required funds not yet verified"
+          hint={t("hintRequiredFundsNotYetVerified")}
         />
         <Metric
-          label="Historical component cost"
+          label={t("historicalComponentCost")}
           value={o.cost_cents}
-          hint="Accepted cost snapshot, not today's catalog"
+          hint={t("hintAcceptedCostSnapshotNotTodaySCatalog")}
         />
       </div>
       {o.status === "payment_review" && (
         <Alert>
-          <AlertTitle>Payment needs administrative review</AlertTitle>
+          <AlertTitle>{t("paymentNeedsAdministrativeReview")}</AlertTitle>
           <AlertDescription>
-            Check the bank, resolve pending declarations, and confirm stock
-            before accepting. Late transfers do not automatically reclaim
-            inventory. Never release a declared payment by simply cancelling its
-            reservation.
+            {t("checkTheBankResolvePendingDeclarationsAndConfirmStock")}{" "}
           </AlertDescription>
         </Alert>
       )}
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(280px,1fr)]">
         <Panel
-          title="Order contents"
-          description="Names and prices are preserved exactly as accepted."
+          title={t("orderContents")}
+          description={t("namesAndPricesArePreservedExactlyAsAccepted")}
         >
           <ItemGroup>
+            {rows(o.components).map((c) => (
+              <Item key={text(c.id)}>
+                <ProductThumbnail product={{ ...c, name: c.product_name }} />
+                <ItemContent>
+                  <ItemTitle>
+                    {number(c.quantity)} × {text(c.product_name)}
+                  </ItemTitle>
+                </ItemContent>
+              </Item>
+            ))}
             {rows(o.items).map((i) => (
               <Item key={text(i.id)}>
                 <ItemContent>
@@ -153,35 +137,38 @@ export function OrderDetail({ order: o }: { order: Row }) {
           <Separator className="my-4" />
           <div className="flex flex-col gap-2 text-sm">
             <div className="flex justify-between">
-              <span>Subtotal</span>
+              <span>{t("subtotal")}</span>
               <span>{money(o.subtotal_cents)}</span>
             </div>
             <div className="flex justify-between">
-              <span>Tax</span>
+              <span>{t("tax")}</span>
               <span>{money(o.tax_cents)}</span>
             </div>
             <div className="flex justify-between font-medium">
-              <span>Total</span>
+              <span>{t("total")}</span>
               <span>{money(o.total_cents)}</span>
             </div>
           </div>
         </Panel>
         <Panel
-          title="Pickup & tracking"
-          description="The customer link contains a private bearer token."
+          title={t("pickupTracking")}
+          description={t("theCustomerLinkContainsAPrivateBearerToken")}
         >
           <ItemGroup>
             {[
-              ["Ready estimate", dateTime(o.estimated_ready_at)],
-              ["Customer arrival", dateTime(o.arrived_at)],
-              ["Vehicle", text(o.vehicle_description)],
-              ["Unpaid reservation expiry", dateTime(o.reservation_expires_at)],
-              ["Review deadline", dateTime(o.review_due_at)],
+              [t("readyEstimate2"), dateTime(o.estimated_ready_at)],
+              [t("customerArrival"), dateTime(o.arrived_at)],
+              [t("vehicle"), text(o.vehicle_description)],
               [
-                "Tracking expiry",
+                t("unpaidReservationExpiry"),
+                dateTime(o.reservation_expires_at),
+              ],
+              [t("reviewDeadline"), dateTime(o.review_due_at)],
+              [
+                t("trackingExpiry"),
                 o.tracking_expires_at
                   ? dateTime(o.tracking_expires_at)
-                  : "After order completion",
+                  : t("afterOrderCompletion"),
               ],
             ].map(([name, value]) => (
               <Item key={name} size="sm">
@@ -206,7 +193,7 @@ export function OrderDetail({ order: o }: { order: Row }) {
                     />
                   }
                 >
-                  Open tracking
+                  {t("openTracking")}{" "}
                 </Button>
                 <Button
                   variant="outline"
@@ -216,28 +203,28 @@ export function OrderDetail({ order: o }: { order: Row }) {
                         `${location.origin}/track/${text(token.token)}`,
                       );
                       toast.add({
-                        title: "Private link copied",
+                        title: t("privateLinkCopied"),
                         type: "success",
                       });
                     } catch {
                       toast.add({
-                        title: "Unable to copy the link",
+                        title: t("unableToCopyTheLink"),
                         type: "error",
                       });
                     }
                   }}
                 >
-                  Copy link
+                  {t("copyLink")}{" "}
                 </Button>
                 <OperationDialog
                   operation="revoke"
                   initial={{ p_order: o.id }}
-                  label="Revoke link"
+                  label={t("revokeLink")}
                 />
               </>
             )}
             {token.revoked_at && (
-              <Badge variant="destructive">Tracking revoked</Badge>
+              <Badge variant="destructive">{t("trackingRevoked")}</Badge>
             )}
           </div>
         </Panel>
@@ -246,36 +233,36 @@ export function OrderDetail({ order: o }: { order: Row }) {
         number(o.received_cents) > 0 &&
         Object.keys(refundPolicy).length > 0 && (
           <Alert>
-            <AlertTitle>Cancellation & refund review</AlertTitle>
+            <AlertTitle>{t("cancellationRefundReview")}</AlertTitle>
             <AlertDescription>
               {refundPolicy.manual_review
-                ? "An owner must review and explain this refund before it can be recorded."
-                : `Standard refundable amount remaining: ${money(refundPolicy.remaining_cents)}. Overpayments remain refundable.`}{" "}
-              Cancellation does not send money. Record a refund only after it
-              has been completed outside Churru; exceptions require owner
-              approval and a specific reason.
+                ? t("anOwnerMustReviewAndExplainThisRefundBefore")
+                : t(
+                    "standardRefundableAmountRemainingValueOverpaymentsRemainRefundable",
+                    { v0: money(refundPolicy.remaining_cents) },
+                  )}{" "}
+              {t("cancellationDoesNotSendMoneyRecordARefundOnly")}{" "}
             </AlertDescription>
           </Alert>
         )}
       <TablePanel
-        title="Payment records"
-        description="Verified receipts are immutable. Corrections and refunds are separate audited actions."
+        title={t("paymentRecords")}
+        description={t(
+          "verifiedReceiptsAreImmutableCorrectionsAndRefundsAreSeparate",
+        )}
         actions={
           <>
-            {o.payment_method === "zelle" &&
-              ["awaiting_payment", "payment_review", "expired"].includes(
-                text(o.status),
-              ) &&
-              !rows(o.declarations).some((d) => d.status === "pending") && (
-                <OperationDialog
-                  operation="declareZelle"
-                  initial={{
-                    p_order: o.id,
-                    p_amount_cents: dollars(o.total_cents),
-                  }}
-                  label="Record customer declaration"
-                />
-              )}
+            {transferAction(o) === "declare" && (
+              <OperationDialog
+                operation="declareZelle"
+                initial={{
+                  p_order: o.id,
+                  p_amount_cents: dollars(declarationAmount(o)),
+                  p_payer_name: declarationPayerName(o),
+                }}
+                label={t("recordCustomerDeclaration")}
+              />
+            )}
             {o.payment_method === "cash" &&
               number(o.balance_due_cents) > 0 &&
               o.status === "confirmed" && (
@@ -285,7 +272,7 @@ export function OrderDetail({ order: o }: { order: Row }) {
                     p_order: o.id,
                     p_amount_cents: dollars(o.balance_due_cents),
                   }}
-                  label="Collect exact cash"
+                  label={t("collectExactCash")}
                 />
               )}
             {number(o.net_received_cents) > 0 && (
@@ -298,7 +285,7 @@ export function OrderDetail({ order: o }: { order: Row }) {
                       ? dollars(refundPolicy.remaining_cents)
                       : "",
                 }}
-                label="Record refund"
+                label={t("recordRefund")}
               />
             )}
           </>
@@ -307,11 +294,11 @@ export function OrderDetail({ order: o }: { order: Row }) {
         <DataTable
           data={rows(o.declarations)}
           columns={[
-            { key: "payer_name", label: "Declared payer" },
-            { key: "amount_cents", label: "Declared amount", kind: "money" },
-            { key: "late", label: "Late", kind: "boolean" },
-            { key: "status", label: "Review", kind: "status" },
-            { key: "declared_at", label: "Declared", kind: "date" },
+            { key: "payer_name", label: t("declaredPayer") },
+            { key: "amount_cents", label: t("declaredAmount"), kind: "money" },
+            { key: "late", label: t("late"), kind: "boolean" },
+            { key: "status", label: t("review"), kind: "status" },
+            { key: "declared_at", label: t("declared"), kind: "date" },
           ]}
           actions={(d) =>
             d.status === "pending" ? (
@@ -324,7 +311,7 @@ export function OrderDetail({ order: o }: { order: Row }) {
                   p_payer_name: d.payer_name,
                   p_bank_date: businessDate(),
                 }}
-                label="Verify actual funds"
+                label={t("verifyActualFunds")}
               />
             ) : null
           }
@@ -333,12 +320,16 @@ export function OrderDetail({ order: o }: { order: Row }) {
           <DataTable
             data={rows(o.receipts)}
             columns={[
-              { key: "method", label: "Method" },
-              { key: "amount_cents", label: "Actual received", kind: "money" },
-              { key: "payer_name", label: "Verified payer" },
-              { key: "bank_date", label: "Bank date" },
-              { key: "bank_reference", label: "Bank reference" },
-              { key: "verified_at", label: "Verified", kind: "date" },
+              { key: "method", label: t("method") },
+              {
+                key: "amount_cents",
+                label: t("actualReceived"),
+                kind: "money",
+              },
+              { key: "payer_name", label: t("verifiedPayer") },
+              { key: "bank_date", label: t("bankDate") },
+              { key: "bank_reference", label: t("bankReference") },
+              { key: "verified_at", label: t("verified"), kind: "date" },
             ]}
           />
         </div>
@@ -346,47 +337,47 @@ export function OrderDetail({ order: o }: { order: Row }) {
           <DataTable
             data={rows(o.refunds)}
             columns={[
-              { key: "amount_cents", label: "Refund", kind: "money" },
-              { key: "reason", label: "Reason" },
-              { key: "reference", label: "Reference" },
-              { key: "created_at", label: "Recorded", kind: "date" },
+              { key: "amount_cents", label: t("refund"), kind: "money" },
+              { key: "reason", label: t("reason") },
+              { key: "reference", label: t("reference") },
+              { key: "created_at", label: t("recorded"), kind: "date" },
             ]}
           />
         </div>
       </TablePanel>
       <TablePanel
-        title="Issues & follow-up"
+        title={t("issuesFollowUp")}
         actions={
           <OperationDialog
             operation="issue"
             initial={{ p_order: o.id }}
-            label="Report issue"
+            label={t("reportIssue")}
           />
         }
       >
         <DataTable
           data={rows(o.issues)}
           columns={[
-            { key: "kind", label: "Type", kind: "status" },
-            { key: "public_message", label: "Customer message" },
-            { key: "internal_note", label: "Internal note" },
-            { key: "resolved_at", label: "Resolved", kind: "date" },
-            { key: "resolution", label: "Resolution" },
+            { key: "kind", label: t("type"), kind: "status" },
+            { key: "public_message", label: t("customerMessage") },
+            { key: "internal_note", label: t("internalNote") },
+            { key: "resolved_at", label: t("resolved"), kind: "date" },
+            { key: "resolution", label: t("resolution") },
           ]}
           actions={(i) =>
             !i.resolved_at ? (
               <OperationDialog
                 operation="resolveIssue"
                 initial={{ p_issue: i.id }}
-                label="Resolve"
+                label={t("resolve")}
               />
             ) : null
           }
         />
       </TablePanel>
       <Panel
-        title="Order timeline"
-        description="Customer-facing and internal lifecycle events."
+        title={t("orderTimeline")}
+        description={t("customerFacingAndInternalLifecycleEvents")}
       >
         <ItemGroup>
           {rows(o.events).map((e) => (
@@ -395,7 +386,7 @@ export function OrderDetail({ order: o }: { order: Row }) {
                 <ItemTitle>{text(e.event_type).replaceAll("_", " ")}</ItemTitle>
                 <ItemDescription>
                   {dateTime(e.created_at)} ·{" "}
-                  {text(e.public_message, "Internal event")}
+                  {text(e.public_message, t("internalEvent"))}
                 </ItemDescription>
               </ItemContent>
             </Item>
@@ -403,35 +394,35 @@ export function OrderDetail({ order: o }: { order: Row }) {
         </ItemGroup>
       </Panel>
       <Panel
-        title="Order controls"
-        description="Every action validates the current order and its money and stock state."
+        title={t("orderControls")}
+        description={t("everyActionValidatesTheCurrentOrderAndItsMoney")}
       >
         <div className="flex flex-wrap gap-3">
           {active && (
             <OperationDialog
               operation="extend"
               initial={{ p_order: o.id }}
-              label="Extend hold / review"
+              label={t("extendHoldReview")}
             />
           )}
           {o.status === "confirmed" && o.kitchen_status !== "ready" && (
             <OperationDialog
               operation="eta"
               initial={{ p_order: o.id }}
-              label="Adjust ETA"
+              label={t("adjustEta")}
             />
           )}
           {active && o.status !== "payment_review" && (
             <OperationDialog
               operation="cancel"
               initial={{ p_order: o.id }}
-              label="Cancel / mark not collected"
+              label={t("cancelMarkNotCollected")}
               variant="destructive"
             />
           )}
           {o.cancellation_reason && (
             <p className="text-sm text-muted-foreground">
-              Reason: {text(o.cancellation_reason)}
+              {t("reasonValue", { v0: text(o.cancellation_reason) })}
             </p>
           )}
         </div>

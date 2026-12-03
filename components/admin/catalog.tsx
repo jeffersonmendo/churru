@@ -1,4 +1,7 @@
 "use client";
+
+import { useAdminFormat } from "@/i18n/use-admin-format";
+import { useTranslations } from "next-intl";
 import { useState } from "react";
 import { type AdminData } from "@/lib/admin/data";
 import {
@@ -6,7 +9,6 @@ import {
   text,
   number,
   dollars,
-  money,
   record,
   californiaInput,
   type Row,
@@ -46,6 +48,8 @@ export function productInitial(p: Row) {
 }
 export const localDatetime = californiaInput;
 export function Catalog({ data }: { data: AdminData }) {
+  const { money } = useAdminFormat();
+  const t = useTranslations("App");
   const [search, setSearch] = useState("");
   const isProduct = data.section === "products";
   const cfg = data.configuration;
@@ -70,25 +74,21 @@ export function Catalog({ data }: { data: AdminData }) {
   return (
     <>
       <PageHeading
-        title={
-          isProduct
-            ? "A catalog worth coming back for."
-            : "Good things come together."
-        }
+        title={isProduct ? t("sectionProductsTitle") : t("sectionCombosTitle")}
         description={
           isProduct
-            ? "Manage your churros, drinks, sauces, and everyday essentials."
-            : "Flexible combos. Clear pricing. Real components."
+            ? t("sectionProductsDescription")
+            : t("sectionCombosDescription")
         }
         actions={
           <>
             {isProduct && (
-              <OperationDialog operation="category" label="Add category" />
+              <OperationDialog operation="category" label={t("addCategory")} />
             )}
             <OperationDialog
               operation={isProduct ? "product" : "combo"}
               configuration={cfg}
-              label={isProduct ? "Add product" : "Create combo"}
+              label={isProduct ? t("addProduct") : t("createCombo")}
               variant="default"
             />
           </>
@@ -97,8 +97,10 @@ export function Catalog({ data }: { data: AdminData }) {
       {isProduct ? (
         <>
           <TablePanel
-            title="Products"
-            description="Deactivating a product removes it from new selections without touching history."
+            title={t("products")}
+            description={t(
+              "deactivatingAProductRemovesItFromNewSelectionsWithout",
+            )}
           >
             <DataTable
               data={data.records.map((p) => ({
@@ -107,15 +109,19 @@ export function Catalog({ data }: { data: AdminData }) {
                   categories.find((c) => c.id === p.category_id)?.name ?? "—",
               }))}
               columns={[
-                { key: "name", label: "Product", kind: "product" },
+                { key: "name", label: t("product"), kind: "product" },
                 { key: "sku", label: "SKU" },
-                { key: "category_name", label: "Category" },
-                { key: "unit_cost_cents", label: "Unit cost", kind: "money" },
-                { key: "supplement_cents", label: "Supplement", kind: "money" },
-                { key: "active", label: "Active", kind: "boolean" },
+                { key: "category_name", label: t("category") },
+                { key: "unit_cost_cents", label: t("unitCost"), kind: "money" },
+                {
+                  key: "supplement_cents",
+                  label: t("supplement"),
+                  kind: "money",
+                },
+                { key: "active", label: t("active"), kind: "boolean" },
                 {
                   key: "track_inventory",
-                  label: "Stock tracked",
+                  label: t("stockTracked"),
                   kind: "boolean",
                 },
               ]}
@@ -124,21 +130,21 @@ export function Catalog({ data }: { data: AdminData }) {
                   operation="product"
                   initial={productInitial(p)}
                   configuration={cfg}
-                  label="Edit"
+                  label={t("edit")}
                 />
               )}
             />
           </TablePanel>
           <TablePanel
-            title="Categories"
-            description="Organize products and control their display order."
+            title={t("categories")}
+            description={t("organizeProductsAndControlTheirDisplayOrder")}
           >
             <DataTable
               data={categories}
               columns={[
-                { key: "name", label: "Category" },
-                { key: "slug", label: "Slug" },
-                { key: "sort_order", label: "Display order" },
+                { key: "name", label: t("category") },
+                { key: "slug", label: t("slug") },
+                { key: "sort_order", label: t("displayOrder") },
               ]}
               actions={(c) => (
                 <OperationDialog
@@ -149,7 +155,7 @@ export function Catalog({ data }: { data: AdminData }) {
                     p_slug: c.slug,
                     p_sort_order: c.sort_order,
                   }}
-                  label="Edit"
+                  label={t("edit")}
                 />
               )}
             />
@@ -159,8 +165,8 @@ export function Catalog({ data }: { data: AdminData }) {
         <>
           <InputGroup className="max-w-sm">
             <InputGroupInput
-              aria-label="Search combos"
-              placeholder="Find a combo…"
+              aria-label={t("searchCombos")}
+              placeholder={t("findACombo")}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -176,13 +182,13 @@ export function Catalog({ data }: { data: AdminData }) {
                     <div className="flex items-center justify-between gap-3">
                       <CardTitle>{text(c.name)}</CardTitle>
                       <Badge variant={c.active ? "default" : "secondary"}>
-                        {c.active ? "Active" : "Inactive"}
+                        {c.active ? t("active") : t("inactive")}
                       </Badge>
                     </div>
                     <CardDescription>
                       {text(
                         c.description,
-                        "Configure selection groups and components.",
+                        t("configureSelectionGroupsAndComponents"),
                       )}
                     </CardDescription>
                   </CardHeader>
@@ -199,7 +205,7 @@ export function Catalog({ data }: { data: AdminData }) {
                             {money(c.base_price_cents)}
                           </span>
                           <span className="text-sm text-muted-foreground">
-                            base price · supplements apply
+                            {t("basePriceSupplementsApply")}{" "}
                           </span>
                         </div>
                       </div>
@@ -212,8 +218,10 @@ export function Catalog({ data }: { data: AdminData }) {
                         >
                           <span>{text(g.name)}</span>
                           <span className="text-muted-foreground">
-                            {number(g.quantity)} included ·{" "}
-                            {rows(g.options).length} options
+                            {t("valueIncludedValueOptions", {
+                              v0: number(g.quantity),
+                              v1: rows(g.options).length,
+                            })}
                           </span>
                         </li>
                       ))}
@@ -224,7 +232,7 @@ export function Catalog({ data }: { data: AdminData }) {
                       operation="combo"
                       initial={initialCombo(c)}
                       configuration={cfg}
-                      label="Edit combo"
+                      label={t("editCombo")}
                     />
                   </CardFooter>
                 </Card>
@@ -233,9 +241,9 @@ export function Catalog({ data }: { data: AdminData }) {
           {!data.records.length && (
             <Empty>
               <EmptyHeader>
-                <EmptyTitle>Create your first combo</EmptyTitle>
+                <EmptyTitle>{t("createYourFirstCombo")}</EmptyTitle>
                 <EmptyDescription>
-                  Define its base price, selection groups, and consumables.
+                  {t("defineItsBasePriceSelectionGroupsAndConsumables")}{" "}
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>

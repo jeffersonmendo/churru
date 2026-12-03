@@ -1,4 +1,5 @@
 "use server";
+import { getActionTranslations as getTranslations } from "@/i18n/server";
 import { z } from "zod";
 import { redirect } from "next/navigation";
 import { createSupabaseServer } from "@/lib/supabase/server";
@@ -13,6 +14,7 @@ export async function signIn(
   _state: AuthState,
   form: FormData,
 ): Promise<AuthState> {
+  const t = await getTranslations("App");
   const parsed = z
     .object({ email: z.email(), password: z.string().min(1) })
     .safeParse({ email: form.get("email"), password: form.get("password") });
@@ -22,8 +24,8 @@ export async function signIn(
         parsed.error.issues.map((issue) => [
           String(issue.path[0]),
           issue.path[0] === "email"
-            ? "Enter a valid email address."
-            : "Enter your password.",
+            ? t("enterAValidEmailAddress")
+            : t("enterYourPassword"),
         ]),
       ),
     };
@@ -31,7 +33,7 @@ export async function signIn(
   const { error } = await client.auth.signInWithPassword(parsed.data);
   if (error)
     return {
-      error: "Unable to sign in. Check your credentials and try again.",
+      error: t("unableToSignInCheckYourCredentialsAndTry"),
     };
   const staff = await client.rpc("admin_get_session");
   if (staff.error) {
@@ -49,45 +51,46 @@ export async function sendRecovery(
   _state: AuthState,
   form: FormData,
 ): Promise<AuthState> {
+  const t = await getTranslations("App");
   const email = z.email().safeParse(form.get("email"));
   if (!email.success)
-    return { errors: { email: "Enter a valid email address." } };
+    return { errors: { email: t("enterAValidEmailAddress") } };
   const origin = process.env.NEXT_PUBLIC_APP_URL;
   if (!origin)
-    return { error: "Password recovery is not configured. Contact the owner." };
+    return { error: t("passwordRecoveryIsNotConfiguredContactTheOwner") };
   const client = await createSupabaseServer();
   await client.auth.resetPasswordForEmail(email.data, {
     redirectTo: `${origin}/auth/callback?next=/reset-password`,
   });
   // Do not disclose whether a staff email exists.
   return {
-    success:
-      "If this account exists, a password reset link will arrive shortly.",
+    success: t("ifThisAccountExistsAPasswordResetLinkWill"),
   };
 }
 export async function changePassword(
   _state: AuthState,
   form: FormData,
 ): Promise<AuthState> {
+  const t = await getTranslations("App");
   const password = z.string().min(12).max(128).safeParse(form.get("password"));
   if (!password.success)
     return {
-      errors: { password: "Use a password with 12 to 128 characters." },
+      errors: { password: t("useAPasswordWith12To128Characters") },
     };
   if (password.data !== form.get("confirm"))
-    return { errors: { confirm: "Enter the same password in both fields." } };
+    return { errors: { confirm: t("enterTheSamePasswordInBothFields") } };
   const client = await createSupabaseServer();
   const {
     data: { user },
   } = await client.auth.getUser();
   if (!user)
     return {
-      error: "This recovery link is invalid or expired. Request a new one.",
+      error: t("thisRecoveryLinkIsInvalidOrExpiredRequestA"),
     };
   const { error } = await client.auth.updateUser({ password: password.data });
   if (error)
     return {
-      error: "Unable to update the password. Request a new recovery link.",
+      error: t("unableToUpdateThePasswordRequestANewRecovery"),
     };
   await client.auth.signOut();
   redirect("/login?notice=password-updated");

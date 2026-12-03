@@ -1,4 +1,6 @@
 "use client";
+import { useAdminFormat } from "@/i18n/use-admin-format";
+import { useTranslations } from "next-intl";
 import { useId } from "react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import {
@@ -54,8 +56,10 @@ export function ReportChartCard({
 }
 
 export function ReportChart({ data, kind = "hourly" }: ReportChartProps) {
+  const { label } = useAdminFormat();
+  const t = useTranslations("App");
   const entries = rows(data).map((r) => ({
-    label: kind === "hourly" ? `${number(r.local_hour)}:00` : text(r.source),
+    label: kind === "hourly" ? `${number(r.local_hour)}:00` : label(r.source),
     value:
       kind === "hourly" ? number(r.orders) : number(r.sales_ex_tax_cents) / 100,
   }));
@@ -63,9 +67,9 @@ export function ReportChart({ data, kind = "hourly" }: ReportChartProps) {
     return (
       <Empty className="min-h-64">
         <EmptyHeader>
-          <EmptyTitle>No activity yet</EmptyTitle>
+          <EmptyTitle>{t("noActivityYet")}</EmptyTitle>
           <EmptyDescription>
-            Your real order data will appear here. No sample sales are shown.
+            {t("yourRealOrderDataWillAppearHereNoSample")}{" "}
           </EmptyDescription>
         </EmptyHeader>
       </Empty>
@@ -74,7 +78,7 @@ export function ReportChart({ data, kind = "hourly" }: ReportChartProps) {
     <ChartContainer
       config={{
         value: {
-          label: kind === "hourly" ? "Orders" : "Sales (USD)",
+          label: kind === "hourly" ? t("orders") : t("salesUsd"),
           color: "var(--primary)",
         },
       }}

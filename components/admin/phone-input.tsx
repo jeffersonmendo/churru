@@ -1,4 +1,6 @@
 "use client";
+import { useLocale } from "next-intl";
+import { useTranslations } from "next-intl";
 import { useState, type InputHTMLAttributes } from "react";
 import type { CountryCode } from "libphonenumber-js/min";
 import {
@@ -33,16 +35,24 @@ export function PhoneInput({
   placeholder = "2025550123",
   ...props
 }: Props) {
+  const locale = useLocale();
+  const names = new Intl.DisplayNames([locale], { type: "region" });
+  const countries = phoneCountries
+    .map((country) => ({
+      ...country,
+      name: names.of(country.value) ?? country.name,
+      label: `${names.of(country.value) ?? country.name} +${country.callingCode}`,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, locale));
+  const t = useTranslations("App");
   const [country, setCountry] = useState<CountryCode>(
     () => phoneParts(value).country,
   );
   const parts = phoneParts(value, country);
-  const selected = phoneCountries.find(
-    (option) => option.value === parts.country,
-  )!;
+  const selected = countries.find((option) => option.value === parts.country)!;
   return (
     <Combobox
-      items={phoneCountries}
+      items={countries}
       value={selected}
       modal={false}
       itemToStringLabel={(option) => option.label}
@@ -72,7 +82,10 @@ export function PhoneInput({
         <InputGroupAddon align="inline-start">
           <ComboboxTrigger
             render={<InputGroupButton variant="ghost" />}
-            aria-label={`Phone country: ${selected.name} (+${selected.callingCode})`}
+            aria-label={t("phoneCountryValueValue", {
+              v0: selected.name,
+              v1: selected.callingCode,
+            })}
             aria-describedby={props["aria-describedby"]}
             disabled={props.disabled}
           >
@@ -84,11 +97,11 @@ export function PhoneInput({
       {name && <input type="hidden" name={name} value={value} />}
       <ComboboxContent className="w-72">
         <ComboboxInput
-          aria-label="Search phone country"
-          placeholder="Search country or calling code"
+          aria-label={t("searchPhoneCountry")}
+          placeholder={t("searchCountryOrCallingCode")}
           showTrigger={false}
         />
-        <ComboboxEmpty>No matching countries.</ComboboxEmpty>
+        <ComboboxEmpty>{t("noMatchingCountries")}</ComboboxEmpty>
         <ComboboxList>
           {(option: (typeof phoneCountries)[number]) => (
             <ComboboxItem key={option.value} value={option}>

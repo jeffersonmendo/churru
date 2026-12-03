@@ -1,4 +1,5 @@
 "use client";
+import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { type AdminData } from "@/lib/admin/data";
 import {
@@ -22,31 +23,43 @@ import { OperationDialog } from "./operation-dialog";
 import { ReportChartCard } from "./report-chart";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
+import { CustomerActions } from "./customer-actions";
+
 export function BusinessView({ data }: { data: AdminData }) {
+  const t = useTranslations("App");
   const cfg = { ...data.configuration, suppliers: data.extra.suppliers };
   switch (data.section) {
     case "customers":
       return (
         <>
           <PageHeading
-            title="The people behind every order."
-            description="Recognized by WhatsApp number. No customer accounts or promotional campaigns."
+            title={t("sectionCustomersTitle")}
+            description={t("sectionCustomersDescription")}
           />
           <ServerFilters search={data.search} />
-          <TablePanel title="Customers">
+          <TablePanel title={t("customers")}>
             <DataTable
-              data={data.records}
+              data={data.records.map((customer) => ({
+                ...customer,
+                customer_status: customer.blocked ? "blocked" : "active",
+              }))}
+              actions={(customer) => <CustomerActions customer={customer} />}
               columns={[
                 { key: "whatsapp_phone", label: "WhatsApp", kind: "customer" },
-                { key: "name", label: "Name" },
-                { key: "completed_orders", label: "Completed orders" },
+                { key: "name", label: t("name") },
+                { key: "customer_status", label: t("status"), kind: "status" },
+                { key: "completed_orders", label: t("completedOrders") },
                 {
                   key: "total_spend_cents",
-                  label: "Historical spend",
+                  label: t("historicalSpend"),
                   kind: "money",
                 },
-                { key: "last_payment_method", label: "Last method" },
-                { key: "created_at", label: "First seen", kind: "date" },
+                {
+                  key: "last_payment_method",
+                  label: t("lastMethod"),
+                  kind: "label",
+                },
+                { key: "created_at", label: t("firstSeen"), kind: "date" },
               ]}
             />
           </TablePanel>
@@ -64,11 +77,14 @@ export function BusinessView({ data }: { data: AdminData }) {
       return (
         <>
           <PageHeading
-            title="Stock up with confidence."
-            description="Supplier purchases add inventory. They are not a second operating expense."
+            title={t("sectionPurchasesTitle")}
+            description={t("sectionPurchasesDescription")}
             actions={
               <>
-                <OperationDialog operation="supplier" label="Add supplier" />
+                <OperationDialog
+                  operation="supplier"
+                  label={t("addSupplier")}
+                />
                 <OperationDialog
                   operation="purchase"
                   configuration={cfg}
@@ -79,11 +95,11 @@ export function BusinessView({ data }: { data: AdminData }) {
           />
           <ServerFilters
             view={[
-              { value: "purchases", label: "Purchases" },
-              { value: "suppliers", label: "Suppliers" },
+              { value: "purchases", label: t("purchases") },
+              { value: "suppliers", label: t("suppliers") },
             ]}
           />
-          <TablePanel title="Purchasing records">
+          <TablePanel title={t("purchasingRecords")}>
             <DataTable
               data={data.records.map((p) => ({
                 ...p,
@@ -102,20 +118,20 @@ export function BusinessView({ data }: { data: AdminData }) {
               columns={
                 data.records.some((p) => p.contact !== undefined)
                   ? [
-                      { key: "name", label: "Supplier" },
-                      { key: "contact_email", label: "Contact email" },
-                      { key: "active", label: "Active", kind: "boolean" },
+                      { key: "name", label: t("supplier") },
+                      { key: "contact_email", label: t("contactEmail") },
+                      { key: "active", label: t("active"), kind: "boolean" },
                     ]
                   : [
-                      { key: "supplier_name", label: "Supplier" },
-                      { key: "purchased_on", label: "Purchase date" },
-                      { key: "reference", label: "Reference" },
+                      { key: "supplier_name", label: t("supplier") },
+                      { key: "purchased_on", label: t("purchaseDate") },
+                      { key: "reference", label: t("reference") },
                       {
                         key: "purchase_total",
-                        label: "Loaded line total",
+                        label: t("loadedLineTotal"),
                         kind: "money",
                       },
-                      { key: "receipt_path", label: "Receipt reference" },
+                      { key: "receipt_path", label: t("receiptReference") },
                     ]
               }
               actions={(p) =>
@@ -130,15 +146,15 @@ export function BusinessView({ data }: { data: AdminData }) {
                       phone: record(p.contact).phone,
                       note: record(p.contact).note,
                     }}
-                    label="Edit supplier"
+                    label={t("editSupplier")}
                   />
                 ) : null
               }
             />
           </TablePanel>
           <TablePanel
-            title="Loaded purchase lines"
-            description="Each line retains its original cost and quantity."
+            title={t("loadedPurchaseLines")}
+            description={t("eachLineRetainsItsOriginalCostAndQuantity")}
           >
             <DataTable
               data={rows(data.extra.items).map((i) => ({
@@ -148,10 +164,10 @@ export function BusinessView({ data }: { data: AdminData }) {
                 )?.name,
               }))}
               columns={[
-                { key: "purchase_id", label: "Purchase ID" },
-                { key: "product_name", label: "Product" },
-                { key: "quantity", label: "Quantity" },
-                { key: "unit_cost_cents", label: "Unit cost", kind: "money" },
+                { key: "purchase_id", label: t("purchaseId") },
+                { key: "product_name", label: t("product") },
+                { key: "quantity", label: t("quantity") },
+                { key: "unit_cost_cents", label: t("unitCost"), kind: "money" },
               ]}
             />
           </TablePanel>
@@ -166,28 +182,26 @@ export function BusinessView({ data }: { data: AdminData }) {
       return (
         <>
           <PageHeading
-            title="Keep customers in the loop."
-            description="Transactional updates, safely delivered within the messaging window."
+            title={t("sectionNotificationsTitle")}
+            description={t("sectionNotificationsDescription")}
           />
           <Alert>
-            <AlertTitle>The outbox does not send messages by itself</AlertTitle>
+            <AlertTitle>{t("theOutboxDoesNotSendMessagesByItself")}</AlertTitle>
             <AlertDescription>
-              The WhatsApp sender still needs to be connected. An uncertain
-              outcome is never automatically resent: reconcile it with the
-              provider before retrying.
+              {t("theWhatsappSenderStillNeedsToBeConnectedAn")}{" "}
             </AlertDescription>
           </Alert>
-          <TablePanel title="Notification delivery">
+          <TablePanel title={t("notificationDelivery")}>
             <DataTable
               data={data.records}
               columns={[
-                { key: "order_id", label: "Order ID" },
-                { key: "status", label: "Delivery", kind: "status" },
-                { key: "attempts", label: "Attempts" },
-                { key: "provider_message_id", label: "Provider message ID" },
-                { key: "last_error", label: "Last result" },
-                { key: "created_at", label: "Created", kind: "date" },
-                { key: "sent_at", label: "Sent", kind: "date" },
+                { key: "order_id", label: t("orderId") },
+                { key: "status", label: t("delivery"), kind: "status" },
+                { key: "attempts", label: t("attempts") },
+                { key: "provider_message_id", label: t("providerMessageId") },
+                { key: "last_error", label: t("lastResult") },
+                { key: "created_at", label: t("created"), kind: "date" },
+                { key: "sent_at", label: t("sent"), kind: "date" },
               ]}
               actions={(n) => (
                 <>
@@ -195,7 +209,7 @@ export function BusinessView({ data }: { data: AdminData }) {
                     <OperationDialog
                       operation="notification"
                       initial={{ p_notification: n.id }}
-                      label="Reconcile"
+                      label={t("reconcile")}
                     />
                   )}
                   <Button
@@ -204,7 +218,7 @@ export function BusinessView({ data }: { data: AdminData }) {
                     nativeButton={false}
                     render={<Link href={`/admin/orders/${text(n.order_id)}`} />}
                   >
-                    View order
+                    {t("viewOrder")}{" "}
                   </Button>
                 </>
               )}
@@ -221,10 +235,10 @@ export function BusinessView({ data }: { data: AdminData }) {
       return (
         <>
           <PageHeading
-            title="A clear trail of every change."
-            description="Sensitive changes keep their date, actor, and reason. This history is read-only."
+            title={t("sectionAuditTitle")}
+            description={t("sectionAuditDescription")}
           />
-          <TablePanel title="Activity log">
+          <TablePanel title={t("activityLog")}>
             <DataTable
               data={data.records.map((a) => ({
                 ...a,
@@ -232,12 +246,12 @@ export function BusinessView({ data }: { data: AdminData }) {
                   record(a.details).reason ?? record(a.details).p_reason ?? "—",
               }))}
               columns={[
-                { key: "created_at", label: "When", kind: "date" },
-                { key: "operation", label: "Action" },
-                { key: "actor_id", label: "Staff ID" },
-                { key: "actor_role", label: "Auth role" },
-                { key: "entity_id", label: "Entity" },
-                { key: "reason", label: "Reason" },
+                { key: "created_at", label: t("when"), kind: "date" },
+                { key: "operation", label: t("action") },
+                { key: "actor_id", label: t("staffId") },
+                { key: "actor_role", label: t("authRole") },
+                { key: "entity_id", label: t("entity") },
+                { key: "reason", label: t("reason") },
               ]}
             />
           </TablePanel>
@@ -253,49 +267,48 @@ export function BusinessView({ data }: { data: AdminData }) {
   }
 }
 function Reports({ data }: { data: AdminData }) {
+  const t = useTranslations("App");
   const r = data.extra;
   const financial = data.section === "finances";
   const reportRows = [
     {
-      metric: "Delivered sales, excluding tax",
+      metric: t("deliveredSalesExcludingTax"),
       value: number(r.sales_ex_tax_cents),
     },
     {
-      metric: "Sale refunds, excluding tax",
+      metric: t("saleRefundsExcludingTax"),
       value: -number(r.sale_refunds_ex_tax_cents),
     },
     {
-      metric: "Cost of delivered orders",
+      metric: t("costOfDeliveredOrders"),
       value: -number(r.cost_of_sales_cents),
     },
     {
-      metric: "Waste and internal use",
+      metric: t("wasteAndInternalUse"),
       value: -number(r.waste_and_internal_use_cents),
     },
     {
-      metric: "Operating expenses",
+      metric: t("operatingExpenses"),
       value: -number(r.operating_expenses_cents),
     },
     {
-      metric: "Estimated net profit",
+      metric: t("estimatedNetProfit"),
       value: number(r.net_profit_estimate_cents),
     },
-    { metric: "Actual funds received", value: number(r.cash_received_cents) },
-    { metric: "Refunds paid", value: number(r.refunds_paid_cents) },
-    { metric: "Tax on delivered sales", value: number(r.tax_on_sales_cents) },
+    { metric: t("actualFundsReceived"), value: number(r.cash_received_cents) },
+    { metric: t("refundsPaid"), value: number(r.refunds_paid_cents) },
+    { metric: t("taxOnDeliveredSales"), value: number(r.tax_on_sales_cents) },
   ];
   return (
     <>
       <PageHeading
         title={
-          financial
-            ? "Know where the business stands."
-            : "Less guessing. More understanding."
+          financial ? t("sectionFinancesTitle") : t("sectionAnalyticsTitle")
         }
         description={
           financial
-            ? "Revenue and collections are different. These reports keep them separate."
-            : "Use real sales and observable demand to guide the next batch."
+            ? t("sectionFinancesDescription")
+            : t("sectionAnalyticsDescription")
         }
         actions={
           financial ? (
@@ -306,12 +319,12 @@ function Reports({ data }: { data: AdminData }) {
       <ServerFilters from={data.from} until={data.until} />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Metric
-          label="Delivered sales"
+          label={t("deliveredSales")}
           value={r.sales_ex_tax_cents}
-          hint="Excludes collected taxes"
+          hint={t("hintExcludesCollectedTaxes")}
         />
         <Metric
-          label={financial ? "Estimated net profit" : "Average ticket"}
+          label={financial ? t("estimatedNetProfit") : t("averageTicket")}
           value={
             financial
               ? r.net_profit_estimate_cents
@@ -319,40 +332,42 @@ function Reports({ data }: { data: AdminData }) {
           }
           hint={
             financial
-              ? "After recorded costs and expenses"
-              : "Delivered orders, before tax"
+              ? t("afterRecordedCostsAndExpenses")
+              : t("deliveredOrdersBeforeTax")
           }
         />
         <Metric
-          label={financial ? "Actual funds received" : "Completed orders"}
+          label={financial ? t("actualFundsReceived") : t("completedOrders")}
           value={financial ? r.cash_received_cents : r.completed_orders}
           hint={
             financial
-              ? "Includes payments on uncompleted orders"
-              : "In the selected California date range"
+              ? t("includesPaymentsOnUncompletedOrders")
+              : t("inTheSelectedCaliforniaDateRange")
           }
           currency={financial}
         />
         <Metric
-          label={financial ? "Recorded losses" : "Returning buyers"}
+          label={financial ? t("recordedLosses") : t("returningBuyers")}
           value={financial ? r.waste_and_internal_use_cents : r.repeat_buyers}
           hint={
             financial
-              ? "Waste, internal use, and prepared cancellations"
-              : "At least one earlier completed purchase"
+              ? t("wasteInternalUseAndPreparedCancellations")
+              : t("atLeastOneEarlierCompletedPurchase")
           }
           currency={financial}
         />
       </div>
       <div className="grid gap-5 xl:grid-cols-2">
         <ReportChartCard
-          title="Order volume by hour"
-          description="California local time. Volume is not guaranteed future demand."
+          title={t("orderVolumeByHour")}
+          description={t(
+            "californiaLocalTimeVolumeIsNotGuaranteedFutureDemand",
+          )}
           data={r.hourly_demand}
         />
         <ReportChartCard
-          title="Sales by channel"
-          description="Delivered order revenue, excluding taxes."
+          title={t("salesByChannel")}
+          description={t("deliveredOrderRevenueExcludingTaxes")}
           data={r.sales_by_channel}
           kind="channel"
         />
@@ -360,38 +375,38 @@ function Reports({ data }: { data: AdminData }) {
       {financial ? (
         <>
           <Alert>
-            <AlertTitle>Management estimates, not tax accounting</AlertTitle>
+            <AlertTitle>{t("managementEstimatesNotTaxAccounting")}</AlertTitle>
             <AlertDescription>
-              Inventory purchases are not also counted as operating expenses.
-              Avoid including the same operating cost both in unit costs and
-              expenses. Taxes collected are not your revenue.
+              {t("inventoryPurchasesAreNotAlsoCountedAsOperatingExpenses")}{" "}
             </AlertDescription>
           </Alert>
           <TablePanel
-            title="Financial summary"
-            description="CSV export includes the selected report period."
+            title={t("financialSummary")}
+            description={t("csvExportIncludesTheSelectedReportPeriod")}
           >
             <DataTable
               data={reportRows}
               columns={[
-                { key: "metric", label: "Metric" },
-                { key: "value", label: "Amount", kind: "money" },
+                { key: "metric", label: t("metric") },
+                { key: "value", label: t("amount"), kind: "money" },
               ]}
               exportName={`churru-finances-${data.from}-${data.until}`}
             />
           </TablePanel>
           <TablePanel
-            title="Operating expense history"
-            description="This paginated history is separate from the selected report period."
+            title={t("operatingExpenseHistory")}
+            description={t(
+              "thisPaginatedHistoryIsSeparateFromTheSelectedReport",
+            )}
           >
             <DataTable
               data={data.records}
               columns={[
-                { key: "spent_on", label: "Date" },
-                { key: "category", label: "Category" },
-                { key: "description", label: "Description" },
-                { key: "amount_cents", label: "Expense", kind: "money" },
-                { key: "receipt_path", label: "Receipt reference" },
+                { key: "spent_on", label: t("date") },
+                { key: "category", label: t("category") },
+                { key: "description", label: t("description") },
+                { key: "amount_cents", label: t("expense"), kind: "money" },
+                { key: "receipt_path", label: t("receiptReference") },
               ]}
             />
           </TablePanel>
@@ -404,48 +419,56 @@ function Reports({ data }: { data: AdminData }) {
       ) : (
         <>
           <TablePanel
-            title="Product performance"
-            description="Actual units sold and historical component costs. Combo revenue is not arbitrarily allocated to individual products."
+            title={t("productPerformance")}
+            description={t(
+              "actualUnitsSoldAndHistoricalComponentCostsComboRevenue",
+            )}
           >
             <DataTable
               data={rows(r.products)}
               columns={[
-                { key: "product_name", label: "Product" },
-                { key: "units", label: "Units sold" },
-                { key: "cost_cents", label: "Historical cost", kind: "money" },
+                { key: "product_name", label: t("product") },
+                { key: "units", label: t("unitsSold") },
+                {
+                  key: "cost_cents",
+                  label: t("historicalCost"),
+                  kind: "money",
+                },
               ]}
               exportName={`churru-products-${data.from}-${data.until}`}
             />
           </TablePanel>
           <div className="grid gap-5 xl:grid-cols-2">
             <TablePanel
-              title="Purchase funnel"
-              description="Unavailable demand is an observable signal, not a guaranteed lost sale."
+              title={t("purchaseFunnel")}
+              description={t(
+                "unavailableDemandIsAnObservableSignalNotAGuaranteed",
+              )}
             >
               <DataTable
                 data={rows(r.funnel)}
                 columns={[
-                  { key: "kind", label: "Event" },
-                  { key: "events", label: "Count" },
+                  { key: "kind", label: t("event") },
+                  { key: "events", label: t("count") },
                 ]}
                 filter={false}
               />
             </TablePanel>
             <TablePanel
-              title="Service timing"
-              description="Averages across completed orders in this date range."
+              title={t("serviceTiming")}
+              description={t("averagesAcrossCompletedOrdersInThisDateRange")}
             >
               <DataTable
                 data={Object.entries(record(r.timings)).map(([key, value]) => ({
                   metric: key.replaceAll("_", " "),
                   minutes:
                     value === null
-                      ? "Not measured"
+                      ? t("notMeasured")
                       : (number(value) / 60).toFixed(1),
                 }))}
                 columns={[
-                  { key: "metric", label: "Timing" },
-                  { key: "minutes", label: "Minutes" },
+                  { key: "metric", label: t("timing") },
+                  { key: "minutes", label: t("minutes") },
                 ]}
                 filter={false}
               />

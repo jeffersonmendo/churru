@@ -20,6 +20,14 @@ import {
 
 const statusIcons: Record<string, IconSvgElement> = {
   all: FilterHorizontalIcon,
+  queued: Clock01Icon,
+  paid: CheckmarkCircle02Icon,
+  unpaid: Wallet01Icon,
+  review: CreditCardIcon,
+  partial: Wallet01Icon,
+  blocked: Cancel01Icon,
+  active: CheckmarkCircle02Icon,
+  temporarily_unavailable: Clock01Icon,
   awaiting_payment: Clock01Icon,
   payment_review: CreditCardIcon,
   confirmed: CheckmarkCircle02Icon,
@@ -71,21 +79,12 @@ export function selectIcon(value: string, context = ""): IconSvgElement {
 }
 export function operationIcon(operation: string): IconSvgElement {
   if (["category"].includes(operation)) return Folder01Icon;
-  if (
-    [
-      "product",
-      "inventory",
-      "purchase",
-      "production",
-      "batch",
-      "completeBatch",
-    ].includes(operation)
-  )
+  if (["product", "inventory", "purchase", "production"].includes(operation))
     return PackageIcon;
   if (operation === "combo") return MenuRestaurantIcon;
   if (["plan", "hours", "eta", "extend"].includes(operation))
     return Calendar03Icon;
-  if (operation === "supplier") return UserGroupIcon;
+  if (["supplier", "customer"].includes(operation)) return UserGroupIcon;
   if (
     ["payment", "declareZelle", "paymentSettings", "review"].includes(operation)
   )

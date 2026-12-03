@@ -1,6 +1,16 @@
 "use client";
+import { useCopy } from "@/i18n/use-copy";
+
+import { useAdminFormat } from "@/i18n/use-admin-format";
+import { useTranslations } from "next-intl";
 import Link from "next/link";
-import { useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   flexRender,
   createPaginatedRowModel,
@@ -42,15 +52,10 @@ import {
 } from "@/components/ui/empty";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import {
-  csvCell,
-  number,
-  dateTime,
-  money,
-  text,
-  label,
-  type Row,
-} from "@/lib/admin/format";
+import { csvCell, number, text, type Row } from "@/lib/admin/format";
+import { statusTone } from "@/lib/admin/status";
+import { selectIcon } from "./select-icons";
+
 const features = tableFeatures({
   rowPaginationFeature,
   rowSortingFeature,
@@ -62,27 +67,40 @@ export type Column = {
   key: string;
   label: string;
   kind?:
-    "money" | "date" | "status" | "boolean" | "order" | "customer" | "product";
+    | "label"
+    | "money"
+    | "date"
+    | "status"
+    | "boolean"
+    | "order"
+    | "customer"
+    | "product";
 };
 export function StatusBadge({ value }: { value: unknown }) {
+  const { label } = useAdminFormat();
   return (
-    <Badge
-      variant={
-        ["cancelled", "expired", "no_show", "failed", "uncertain"].includes(
-          text(value),
-        )
-          ? "destructive"
-          : ["paid", "confirmed", "completed", "ready", "sent"].includes(
-                text(value),
-              )
-            ? "default"
-            : "secondary"
-      }
-    >
+    <Badge variant={statusTone(value)}>
+      <HugeiconsIcon
+        icon={selectIcon(text(value))}
+        data-icon="inline-start"
+        aria-hidden="true"
+      />
       {label(value)}
     </Badge>
   );
 }
+const ActionsContext = createContext<((row: Row) => ReactNode) | undefined>(
+  undefined,
+);
+
+// A stable cell type preserves open menus/forms across refreshed column definitions.
+function ActionsCell({ row }: { row: { original: Row } }) {
+  const actions = useContext(ActionsContext);
+  return (
+    <div className="flex justify-end gap-2">{actions?.(row.original)}</div>
+  );
+}
+
 export function DataTable({
   data,
   columns,
@@ -100,6 +118,9 @@ export function DataTable({
   exportName?: string;
   filter?: boolean;
 }) {
+  const copy = useCopy();
+  const { money, dateTime, label } = useAdminFormat();
+  const t = useTranslations("App");
   const [sorting, setSorting] = useState<SortingState>([]);
   const [search, setSearch] = useState("");
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 10 });
@@ -117,7 +138,7 @@ export function DataTable({
             size="sm"
             onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
           >
-            {c.label}
+            {copy(c.label)}
             <HugeiconsIcon icon={Sorting05Icon} data-icon="inline-end" />
           </Button>
         ),
@@ -154,13 +175,14 @@ export function DataTable({
                 </span>
               </div>
             );
+          if (c.kind === "label") return label(value);
           if (c.kind === "money") return money(value);
           if (c.kind === "date") return dateTime(value);
           if (c.kind === "status") return <StatusBadge value={value} />;
           if (c.kind === "boolean")
             return (
-              <Badge variant={value ? "default" : "secondary"}>
-                {value ? "Yes" : "No"}
+              <Badge variant={value ? "success" : "secondary"}>
+                {value ? t("yes") : t("no")}
               </Badge>
             );
           if (c.kind === "order")
@@ -192,21 +214,13 @@ export function DataTable({
         ? [
             {
               id: "actions",
-              header: () => <span className="sr-only">Actions</span>,
-              cell: ({
-                row,
-              }: {
-                row: import("@tanstack/react-table").Row<typeof features, Row>;
-              }) => (
-                <div className="flex justify-end gap-2">
-                  {actions(row.original)}
-                </div>
-              ),
+              header: () => <span className="sr-only">{t("actions")}</span>,
+              cell: ActionsCell,
             },
           ]
         : []),
     ],
-    [columns, actions],
+    [columns, actions, copy, money, dateTime, label, t],
   );
   const filtered = useMemo(
     () =>
@@ -221,6 +235,12 @@ export function DataTable({
     features,
     data: filtered,
     columns: defs,
+    getRowId: (row, index) =>
+      row.id !== undefined
+        ? text(row.id)
+        : row.order_id && row.product_id
+          ? `${text(row.order_id)}:${text(row.product_id)}`
+          : text(row.order_id ?? row.product_id, String(index)),
     state: { sorting, pagination },
     onSortingChange: setSorting,
     onPaginationChange: setPagination,
@@ -228,7 +248,9 @@ export function DataTable({
   const download = () => {
     const content = [
       columns
-        .map((c) => csvCell(c.kind === "money" ? `${c.label} (USD)` : c.label))
+        .map((c) =>
+          csvCell(c.kind === "money" ? `${copy(c.label)} (USD)` : c.label),
+        )
         .join(","),
       ...table
         .getPrePaginatedRowModel()
@@ -254,101 +276,115 @@ export function DataTable({
     URL.revokeObjectURL(url);
   };
   return (
-    <div className="flex min-w-0 flex-col gap-4">
-      {filter && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <InputGroup className="max-w-sm">
-            <InputGroupAddon>
-              <HugeiconsIcon icon={Search01Icon} />
-            </InputGroupAddon>
-            <InputGroupInput
-              aria-label="Filter loaded records"
-              placeholder="Filter these records…"
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPagination((p) => ({ ...p, pageIndex: 0 }));
-              }}
-            />
-          </InputGroup>
-          <Button variant="outline" onClick={download} disabled={!data.length}>
-            <HugeiconsIcon icon={Download01Icon} data-icon="inline-start" />
-            Export CSV
-          </Button>
-        </div>
-      )}
-      <div className="overflow-hidden rounded-xl border">
-        <Table>
-          <TableHeader>
-            {table.getHeaderGroups().map((group) => (
-              <TableRow key={group.id}>
-                {group.headers.map((header) => (
-                  <TableHead key={header.id}>
-                    {flexRender(
-                      header.column.columnDef.header,
-                      header.getContext(),
-                    )}
-                  </TableHead>
-                ))}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {table.getRowModel().rows.map((row) => (
-              <TableRow key={row.id}>
-                {row.getAllCells().map((cell) => (
-                  <TableCell key={cell.id}>
-                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                  </TableCell>
-                ))}
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        {!table.getRowModel().rows.length && (
-          <Empty className="py-14">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
+    <ActionsContext value={actions}>
+      <div className="flex min-w-0 flex-col gap-4">
+        {filter && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <InputGroup className="max-w-sm">
+              <InputGroupAddon>
                 <HugeiconsIcon icon={Search01Icon} />
-              </EmptyMedia>
-              <EmptyTitle>{search ? "No matching records" : empty}</EmptyTitle>
-              <EmptyDescription>
-                {search
-                  ? "Try another search or clear the filter."
-                  : description}
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
+              </InputGroupAddon>
+              <InputGroupInput
+                aria-label={t("filterLoadedRecords")}
+                placeholder={t("filterTheseRecords")}
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPagination((p) => ({ ...p, pageIndex: 0 }));
+                }}
+              />
+            </InputGroup>
+            <Button
+              variant="outline"
+              onClick={download}
+              disabled={!data.length}
+            >
+              <HugeiconsIcon icon={Download01Icon} data-icon="inline-start" />
+              {t("exportCsv")}{" "}
+            </Button>
+          </div>
         )}
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
-        <span>
-          {table.getPrePaginatedRowModel().rows.length} loaded record
-          {table.getPrePaginatedRowModel().rows.length === 1 ? "" : "s"}
-        </span>
-        <div className="flex items-center gap-3">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!table.getCanPreviousPage()}
-            onClick={() => table.previousPage()}
-          >
-            Previous
-          </Button>
+        <div className="overflow-hidden rounded-xl border">
+          <Table>
+            <TableHeader>
+              {table.getHeaderGroups().map((group) => (
+                <TableRow key={group.id}>
+                  {group.headers.map((header) => (
+                    <TableHead key={header.id}>
+                      {flexRender(
+                        header.column.columnDef.header,
+                        header.getContext(),
+                      )}
+                    </TableHead>
+                  ))}
+                </TableRow>
+              ))}
+            </TableHeader>
+            <TableBody>
+              {table.getRowModel().rows.map((row) => (
+                <TableRow key={row.id}>
+                  {row.getAllCells().map((cell) => (
+                    <TableCell key={cell.id}>
+                      {flexRender(
+                        cell.column.columnDef.cell,
+                        cell.getContext(),
+                      )}
+                    </TableCell>
+                  ))}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          {!table.getRowModel().rows.length && (
+            <Empty className="py-14">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <HugeiconsIcon icon={Search01Icon} />
+                </EmptyMedia>
+                <EmptyTitle>
+                  {search ? t("noMatchingRecords") : copy(empty)}
+                </EmptyTitle>
+                <EmptyDescription>
+                  {search
+                    ? t("tryAnotherSearchOrClearTheFilter")
+                    : copy(description)}
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
           <span>
-            Page {pagination.pageIndex + 1} of{" "}
-            {Math.max(1, table.getPageCount())}
+            {t("loadedRecords", {
+              count: table.getPrePaginatedRowModel().rows.length,
+            })}
           </span>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!table.getCanNextPage()}
-            onClick={() => table.nextPage()}
-          >
-            Next
-          </Button>
+          <div className="flex items-center gap-3">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!table.getCanPreviousPage()}
+              onClick={() => table.previousPage()}
+            >
+              {t("previous")}{" "}
+            </Button>
+            <span>
+              {t("pageValueOfValue", {
+                v0: pagination.pageIndex + 1,
+                v1: Math.max(1, table.getPageCount()),
+              })}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!table.getCanNextPage()}
+              onClick={() => table.nextPage()}
+            >
+              {t("next")}{" "}
+            </Button>
+          </div>
         </div>
       </div>
-    </div>
+    </ActionsContext>
   );
 }

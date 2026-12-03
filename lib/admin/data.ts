@@ -28,7 +28,7 @@ export async function loadSection(
   query: Search,
 ): Promise<AdminData> {
   await connection();
-  const { client } = await requireSection(section);
+  const { client, role } = await requireSection(section);
   const today = businessDate();
   const from = z.iso.date().safeParse(query.from);
   const until = z.iso.date().safeParse(query.until);
@@ -62,6 +62,7 @@ export async function loadSection(
     return result.data;
   }
   const needsConfiguration = [
+    "service",
     "dashboard",
     "products",
     "combos",
@@ -82,6 +83,10 @@ export async function loadSection(
       }),
     );
   switch (section) {
+    case "service":
+      data.extra = record(await call("admin_get_service"));
+      data.records = rows(data.extra.orders);
+      break;
     case "dashboard": {
       data.extra = record(await call("admin_get_dashboard"));
       data.records = rows(await call("admin_list_orders", { p_limit: 8 }));
@@ -103,9 +108,26 @@ export async function loadSection(
           ).toISOString(),
         }),
       );
+      if (
+        data.records.some((order) =>
+          ["awaiting_payment", "payment_review", "confirmed"].includes(
+            String(order.status),
+          ),
+        )
+      ) {
+        const service = rows(record(await call("admin_get_service")).orders);
+        const active = new Map(service.map((order) => [order.id, order]));
+        data.records = data.records.map((order) => ({
+          ...order,
+          ...active.get(order.id),
+        }));
+      }
       break;
     case "kitchen":
-      data.extra = record(await call("admin_get_kitchen"));
+      data.extra = {
+        ...record(await call("admin_get_kitchen")),
+        can_manage_orders: ["owner", "admin"].includes(role),
+      };
       data.records = rows(data.extra.queue);
       break;
     case "pickups":

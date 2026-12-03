@@ -1,4 +1,5 @@
 "use client";
+import { useTranslations } from "next-intl";
 import {
   createContext,
   useContext,
@@ -6,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -38,6 +40,7 @@ import {
 const OverlayModeContext = createContext<"dialog" | "sheet" | "drawer">(
   "dialog",
 );
+const OverlayDepthContext = createContext(0);
 
 export function FormOverlayBody({ children }: { children: ReactNode }) {
   return (
@@ -84,67 +87,80 @@ export function FormOverlay({
   long?: boolean;
   title: string;
   description: string;
-  trigger: ReactElement;
+  trigger?: ReactElement;
   children: ReactNode;
 }) {
+  const t = useTranslations("App");
   const mobile = useIsMobile();
+  const depth = useContext(OverlayDepthContext);
   const change = (value: boolean) => {
     if (!pending) onOpenChange(value);
   };
   if (mobile)
     return (
-      <OverlayModeContext value="drawer">
-        <Drawer open={open} onOpenChange={change} showSwipeHandle>
-          <DrawerTrigger render={trigger} />
-          <DrawerContent className="overflow-clip">
-            <DrawerHeader className="shrink-0">
-              <DrawerTitle>{title}</DrawerTitle>
-              <DrawerDescription>{description}</DrawerDescription>
-              <DrawerClose
-                render={<Button variant="ghost" disabled={pending} />}
-              >
-                Close form
-              </DrawerClose>
-            </DrawerHeader>
-            {children}
-          </DrawerContent>
-        </Drawer>
-      </OverlayModeContext>
+      <OverlayDepthContext value={depth + 1}>
+        <OverlayModeContext value="drawer">
+          <Drawer open={open} onOpenChange={change} showSwipeHandle>
+            {trigger && <DrawerTrigger render={trigger} />}
+            <DrawerContent className="overflow-clip">
+              <DrawerHeader className="shrink-0">
+                <DrawerTitle>{title}</DrawerTitle>
+                <DrawerDescription>{description}</DrawerDescription>
+                <DrawerClose
+                  render={<Button variant="ghost" disabled={pending} />}
+                >
+                  {t("closeForm")}{" "}
+                </DrawerClose>
+              </DrawerHeader>
+              {children}
+            </DrawerContent>
+          </Drawer>
+        </OverlayModeContext>
+      </OverlayDepthContext>
     );
   if (long)
     return (
-      <OverlayModeContext value="sheet">
-        <Sheet open={open} onOpenChange={change}>
-          <SheetTrigger render={trigger} />
-          <SheetContent
-            side="right"
-            showCloseButton={!pending}
-            className="gap-0 overflow-clip data-[side=right]:w-full data-[side=right]:sm:max-w-xl"
-          >
-            <SheetHeader className="shrink-0 pr-12">
-              <SheetTitle>{title}</SheetTitle>
-              <SheetDescription>{description}</SheetDescription>
-            </SheetHeader>
-            {children}
-          </SheetContent>
-        </Sheet>
-      </OverlayModeContext>
+      <OverlayDepthContext value={depth + 1}>
+        <OverlayModeContext value="sheet">
+          <Sheet open={open} onOpenChange={change}>
+            {trigger && <SheetTrigger render={trigger} />}
+            <SheetContent
+              side="right"
+              showCloseButton={!pending}
+              className={cn(
+                "gap-0 overflow-clip data-[side=right]:w-full",
+                depth
+                  ? "data-[side=right]:sm:max-w-lg"
+                  : "data-[side=right]:sm:max-w-xl",
+              )}
+            >
+              <SheetHeader className="shrink-0 pr-12">
+                <SheetTitle>{title}</SheetTitle>
+                <SheetDescription>{description}</SheetDescription>
+              </SheetHeader>
+              {children}
+            </SheetContent>
+          </Sheet>
+        </OverlayModeContext>
+      </OverlayDepthContext>
     );
   return (
-    <OverlayModeContext value="dialog">
-      <Dialog open={open} onOpenChange={change}>
-        <DialogTrigger render={trigger} />
-        <DialogContent
-          showCloseButton={!pending}
-          className="flex max-h-[90dvh] flex-col gap-0 overflow-clip p-0 sm:max-w-lg"
-        >
-          <DialogHeader className="shrink-0 px-4 pt-6 pb-2 pr-12 sm:pl-6">
-            <DialogTitle>{title}</DialogTitle>
-            <DialogDescription>{description}</DialogDescription>
-          </DialogHeader>
-          {children}
-        </DialogContent>
-      </Dialog>
-    </OverlayModeContext>
+    <OverlayDepthContext value={depth + 1}>
+      <OverlayModeContext value="dialog">
+        <Dialog open={open} onOpenChange={change}>
+          {trigger && <DialogTrigger render={trigger} />}
+          <DialogContent
+            showCloseButton={!pending}
+            className="flex max-h-[90dvh] flex-col gap-0 overflow-clip p-0 sm:max-w-lg"
+          >
+            <DialogHeader className="shrink-0 px-4 pt-6 pb-2 pr-12 sm:pl-6">
+              <DialogTitle>{title}</DialogTitle>
+              <DialogDescription>{description}</DialogDescription>
+            </DialogHeader>
+            {children}
+          </DialogContent>
+        </Dialog>
+      </OverlayModeContext>
+    </OverlayDepthContext>
   );
 }

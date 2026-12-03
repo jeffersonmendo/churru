@@ -1,4 +1,6 @@
 "use client";
+import { useCopy } from "@/i18n/use-copy";
+import { useTranslations } from "next-intl";
 import { useId } from "react";
 import {
   Field,
@@ -56,6 +58,7 @@ export function Choice({
   errorId,
   required,
   placeholder,
+  disabled,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -69,10 +72,14 @@ export function Choice({
   errorId?: string;
   required?: boolean;
   placeholder?: string;
+  disabled?: boolean;
 }) {
-  const prompt = placeholder ?? `Choose ${label.toLowerCase()}`;
+  const copy = useCopy();
+  const t = useTranslations("App");
+  const prompt = placeholder ?? t("chooseValue", { v0: label.toLowerCase() });
   return (
     <Select
+      disabled={disabled}
       name={name}
       required={required}
       items={[{ value: null, label: prompt }, ...options]}
@@ -106,10 +113,10 @@ export function Choice({
       </SelectTrigger>
       <SelectContent>
         <SelectGroup>
-          {optional && <SelectItem value={null}>None</SelectItem>}
+          {optional && <SelectItem value={null}>{t("none")}</SelectItem>}
           {!options.length && (
             <SelectItem value="unavailable" disabled>
-              No options yet
+              {t("noOptionsYet")}{" "}
             </SelectItem>
           )}
           {options.map((o) => (
@@ -143,10 +150,12 @@ export function FormField({
   name?: string;
   className?: string;
 }) {
+  const copy = useCopy();
+  const t = useTranslations("App");
   const id = useId();
   const path = name ?? spec.key;
-  const help = fieldHelp(spec);
-  const placeholder = fieldPlaceholder(spec);
+  const help = copy(fieldHelp(spec) ?? "");
+  const placeholder = fieldPlaceholder(spec, copy);
   const inputAttributes = fieldInputAttributes(spec);
   const describedBy =
     [help ? `${id}-help` : "", error ? `${id}-error` : ""]
@@ -195,11 +204,15 @@ export function FormField({
     ) : spec.kind === "select" ? (
       <Choice
         id={id}
-        label={spec.label}
+        label={copy(spec.label)}
         placeholder={placeholder}
         value={String(value ?? "")}
         onChange={onChange}
-        options={options ?? spec.options ?? []}
+        options={
+          options ??
+          spec.options?.map((o) => ({ ...o, label: copy(o.label) })) ??
+          []
+        }
         invalid={!!error}
         describedBy={describedBy}
         required={spec.required}
@@ -210,7 +223,7 @@ export function FormField({
     ) : spec.kind === "reason" ? (
       <Combobox
         modal={false}
-        items={(spec.options ?? []).map((option) => option.label)}
+        items={(spec.options ?? []).map((option) => copy(option.label))}
         inputValue={String(value ?? "")}
         value={String(value ?? "") || null}
         onInputValueChange={(next, details) => {
@@ -234,7 +247,7 @@ export function FormField({
         />
         <ComboboxContent>
           <ComboboxEmpty>
-            No matching reasons. You can keep your own text.
+            {t("noMatchingReasonsYouCanKeepYourOwnText")}{" "}
           </ComboboxEmpty>
           <ComboboxList>
             {(item: string) => (
@@ -259,7 +272,7 @@ export function FormField({
     ) : spec.kind === "date" || spec.kind === "datetime" ? (
       <DateInput
         id={id}
-        label={spec.label}
+        label={copy(spec.label)}
         labelledBy={`${id}-label`}
         value={String(value ?? "")}
         onChange={onChange}
@@ -333,9 +346,9 @@ export function FormField({
         spec.kind === "date" || spec.kind === "datetime" ? undefined : id
       }
     >
-      {spec.label}
+      {copy(spec.label)}
       {!spec.required && spec.kind !== "boolean" && (
-        <span className="text-muted-foreground"> (optional)</span>
+        <span className="text-muted-foreground"> {t("optional")}</span>
       )}
     </FieldLabel>
   );

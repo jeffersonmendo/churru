@@ -1,3 +1,4 @@
+import { originalCopy, type Copy } from "@/i18n/copy";
 import { z } from "zod";
 import { parseMoney, californiaTimeToISO } from "./format";
 import { operationSpec, type Operation, type FieldSpec } from "./operations";
@@ -69,7 +70,7 @@ export const manualItemsSchema = z
   )
   .min(1)
   .max(50);
-function fieldSchema(field: FieldSpec, operation: Operation): z.ZodType {
+function fieldSchema(field: FieldSpec): z.ZodType {
   let schema: z.ZodType;
   switch (field.kind) {
     case "hidden":
@@ -156,27 +157,16 @@ function fieldSchema(field: FieldSpec, operation: Operation): z.ZodType {
         .max(100);
       break;
     case "purchase-items":
-      schema =
-        operation === "batch"
-          ? z
-              .array(
-                z.object({
-                  component_id: z.guid("Choose a valid record."),
-                  quantity: z.number().int().min(1).max(100),
-                }),
-              )
-              .min(1, "Add at least one order component to the batch.")
-              .max(100)
-          : z
-              .array(
-                z.object({
-                  product_id: z.guid("Choose a valid record."),
-                  quantity: z.number().int().min(1).max(100000),
-                  unit_cost_cents: cents,
-                }),
-              )
-              .min(1, "Add at least one product to the purchase.")
-              .max(100);
+      schema = z
+        .array(
+          z.object({
+            product_id: z.guid("Choose a valid record."),
+            quantity: z.number().int().min(1).max(100000),
+            unit_cost_cents: cents,
+          }),
+        )
+        .min(1, "Add at least one product to the purchase.")
+        .max(100);
       break;
     case "hours":
       schema = z
@@ -207,7 +197,7 @@ function fieldSchema(field: FieldSpec, operation: Operation): z.ZodType {
         .string()
         .trim()
         .min(1)
-        .max(field.kind === "textarea" ? 4000 : 500);
+        .max(field.max ?? (field.kind === "textarea" ? 4000 : 500));
   }
   if (!field.required)
     return z.preprocess(
@@ -216,10 +206,27 @@ function fieldSchema(field: FieldSpec, operation: Operation): z.ZodType {
     );
   return schema;
 }
+/** Validate a repeatable record with the same schema used by the final command. */
+export function validateCompositeRecord(
+  operation: Operation,
+  name: string,
+  index: number,
+  value: unknown,
+) {
+  const field = operationSpec(operation).fields.find((f) => f.key === name);
+  if (!field) throw new Error("Unknown composite field");
+  const result = fieldSchema(field).safeParse([value]);
+  if (result.success) return [];
+  return result.error.issues.map((issue) => ({
+    ...issue,
+    path: [name, index, ...issue.path.slice(1)],
+  }));
+}
+
 export function validateOperation(name: Operation, input: unknown) {
   const shape: Record<string, z.ZodType> = {};
   for (const field of operationSpec(name).fields)
-    shape[field.key] = fieldSchema(field, name);
+    shape[field.key] = fieldSchema(field);
   return z
     .object(shape)
     .strict()
@@ -248,7 +255,11 @@ export function validateOperation(name: Operation, input: unknown) {
     .safeParse(input);
 }
 /** Keep validation actionable and retain the first failing row instead of overwriting it. */
-export function operationErrors(name: Operation, issues: z.core.$ZodIssue[]) {
+export function operationErrors(
+  name: Operation,
+  issues: z.core.$ZodIssue[],
+  copy: Copy = originalCopy,
+) {
   const errors: Record<string, string> = {};
   for (const issue of issues) {
     const field = operationSpec(name).fields.find(
@@ -257,30 +268,43 @@ export function operationErrors(name: Operation, issues: z.core.$ZodIssue[]) {
     const key =
       field?.kind === "tags" ? String(issue.path[0]) : issue.path.join(".");
     if (errors[key]) continue;
-    const label = field?.label ?? "Field";
+    const label = copy(field?.label ?? "Field");
     const row =
-      typeof issue.path[1] === "number" ? `Item ${issue.path[1] + 1}: ` : "";
+      typeof issue.path[1] === "number"
+        ? copy("Item {v0}: ", { v0: issue.path[1] + 1 })
+        : "";
     const nested = issue.path
       .slice(2)
       .filter((part) => typeof part === "string")
       .join(" · ")
       .replaceAll("_", " ");
-    let message = issue.message;
-    if (issue.code === "invalid_type") message = "Complete this field.";
+    let message = copy(issue.message);
+    if (issue.code === "invalid_type") message = copy("Complete this field.");
     if (issue.code === "invalid_union")
-      message = "Enter a valid number in the format described below the field.";
+      message = copy(
+        "Enter a valid number in the format described below the field.",
+      );
     if (issue.code === "too_small" && issue.origin === "string")
-      message = "Enter a value.";
+      message = copy("Enter a value.");
     if (issue.code === "too_small" && issue.origin === "number")
-      message = `Enter a value of at least ${issue.minimum}.`;
+      message = copy("Enter a value of at least {v0}.", {
+        v0: String(issue.minimum),
+      });
     if (issue.code === "too_big")
-      message = `Use no more than ${issue.maximum}${issue.origin === "string" ? " characters" : ""}.`;
+      message = copy("Use no more than {v0}{v1}.", {
+        v0: String(issue.maximum),
+        v1: issue.origin === "string" ? copy(" characters") : "",
+      });
     errors[key] = `${label}: ${row}${nested ? `${nested}: ` : ""}${message}`;
   }
   return errors;
 }
 /** Missing collections are workflow prerequisites, not invalid individual inputs. */
-export function operationFeedback(name: Operation, issues: z.core.$ZodIssue[]) {
+export function operationFeedback(
+  name: Operation,
+  issues: z.core.$ZodIssue[],
+  copy: Copy = originalCopy,
+) {
   const workflow = issues.filter(
     (issue) =>
       issue.path.length === 1 &&
@@ -291,8 +315,9 @@ export function operationFeedback(name: Operation, issues: z.core.$ZodIssue[]) {
     fields: operationErrors(
       name,
       issues.filter((issue) => !workflow.includes(issue)),
+      copy,
     ),
-    workflow: workflow.map((issue) => issue.message),
+    workflow: workflow.map((issue) => copy(issue.message)),
   };
 }
 export function rpcArguments(
@@ -344,5 +369,6 @@ export function rpcArguments(
     for (const k of ["p_recipient", "p_identifier", "p_instructions"])
       args[k] = data[k] ?? "";
   if (name === "purchase") args.p_supplier = data.p_supplier ?? null;
+  if (name === "customer") args.p_name = data.p_name ?? "";
   return args;
 }

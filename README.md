@@ -26,7 +26,7 @@ bun dev
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+You can start editing the page by modifying `app/[locale]/page.tsx`. The page auto-updates as you edit the file.
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
@@ -44,3 +44,29 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+## Internationalization
+
+The app uses [next-intl](https://next-intl.dev/) with English and Spanish catalogs
+in `messages/`. Change the interface language in **Settings → Language**; the
+`NEXT_LOCALE` cookie persists that browser preference for one year. New visitors
+use browser language detection with English as the fallback.
+
+Routes live under `app/[locale]`, but `localePrefix: "never"` preserves public URLs
+such as `/admin/settings`, `/login`, and `/track/<token>`. The proxy composes locale
+rewrites with Supabase session refresh; `/auth/callback` is never rewritten.
+`next/root-params` supplies the locale to the root layout without reading cookies
+in the prerendered shell. Server Actions use the validated preference cookie or the proxy-matched locale
+instead because root params are not available there.
+
+Use `useTranslations("App")` / `getTranslations("App")` for UI messages.
+`i18n/copy.ts` adapts existing app-owned form descriptors without changing RPC
+field keys, enum values, or validation paths. Never apply it to customer-entered
+text, product names, saved business content, or historical order snapshots.
+Money stays in USD and operational dates stay in `America/Los_Angeles` while their
+display format follows the selected language. Section headings use functional
+names and brief task descriptions, not promotional copy.
+
+Run `npm run test:i18n` for catalog parity, ICU, form, validation, and rendering
+checks. `node --import tsx --test tests/i18n.test.ts` also works when an environment
+blocks the tsx CLI's local IPC socket.

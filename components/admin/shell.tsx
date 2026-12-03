@@ -1,7 +1,10 @@
 "use client";
+import { useCopy } from "@/i18n/use-copy";
+
+import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useTransition } from "react";
+import { useTransition } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   DashboardSquare01Icon,
@@ -53,6 +56,7 @@ import { CaliforniaClock } from "./california-clock";
 import { BusinessStatus } from "./business-status";
 import Image from "next/image";
 const icons = [
+  KitchenUtensilsIcon,
   DashboardSquare01Icon,
   ShoppingBag01Icon,
   KitchenUtensilsIcon,
@@ -71,22 +75,28 @@ const icons = [
   Clock01Icon,
 ];
 function MobileMenuButton() {
+  const t = useTranslations("App");
   const { openMobile, toggleSidebar } = useSidebar();
   return (
     <Button
       variant="ghost"
       size="icon"
       className="md:hidden"
-      aria-label="Toggle Sidebar"
+      aria-label={t("toggleSidebar")}
       aria-expanded={openMobile}
       aria-haspopup="dialog"
       onClick={toggleSidebar}
     >
-      <HugeiconsIcon icon={Menu01Icon} strokeWidth={1.7} data-icon="inline-start" />
+      <HugeiconsIcon
+        icon={Menu01Icon}
+        strokeWidth={1.7}
+        data-icon="inline-start"
+      />
     </Button>
   );
 }
 function Navigation({ role }: { role: StaffRole }) {
+  const copy = useCopy();
   const path = usePathname();
   const { setOpenMobile, isMobile } = useSidebar();
   return (
@@ -97,7 +107,7 @@ function Navigation({ role }: { role: StaffRole }) {
         );
         return entries.length ? (
           <SidebarGroup key={group}>
-            <SidebarGroupLabel>{group}</SidebarGroupLabel>
+            <SidebarGroupLabel>{copy(group)}</SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu>
                 {entries.map((item) => (
@@ -108,7 +118,7 @@ function Navigation({ role }: { role: StaffRole }) {
                           ? path === "/admin"
                           : path.startsWith(sectionHref(item.key))
                       }
-                      tooltip={item.name}
+                      tooltip={copy(item.name)}
                       render={
                         <Link
                           href={sectionHref(item.key)}
@@ -122,7 +132,7 @@ function Navigation({ role }: { role: StaffRole }) {
                         icon={icons[sections.indexOf(item)]}
                         strokeWidth={1.7}
                       />
-                      <span>{item.name}</span>
+                      <span>{copy(item.name)}</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 ))}
@@ -145,6 +155,8 @@ export function AdminShell({
   role: StaffRole;
   businessStatus: string | null;
 }) {
+  const copy = useCopy();
+  const t = useTranslations("App");
   const path = usePathname();
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -153,46 +165,39 @@ export function AdminShell({
       ? path === "/admin"
       : path.startsWith(sectionHref(s.key)),
   );
-  // Refresh live operations only. Catalog/settings keep their navigation cache.
-  useEffect(() => {
-    if (!["dashboard", "orders", "kitchen", "pickups", "payments", "inventory", "production", "notifications"].includes(section?.key ?? "")) return;
-    const timer = setInterval(() => {
-      if (
-        document.visibilityState === "visible" &&
-        !document.querySelector(
-          '[data-slot="dialog-content"][data-open], [data-slot="drawer-popup"][data-open], [data-slot="sheet-content"][data-open]',
-        )
-      )
-        startTransition(() => router.refresh());
-    }, 30000);
-    return () => clearInterval(timer);
-  }, [router, section?.key]);
+  const boardWorkspace =
+    section?.key === "service" || section?.key === "kitchen";
   return (
-    <SidebarProvider>
+    <SidebarProvider
+      className={boardWorkspace ? "h-dvh min-h-0 overflow-hidden" : undefined}
+    >
       <a
         href="#admin-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:bg-background focus:p-4"
       >
-        Skip to content
+        {t("skipToContent")}{" "}
       </a>
       <Sidebar variant="sidebar" collapsible="icon">
         <SidebarHeader>
           <SidebarMenu>
             <SidebarMenuItem>
-              <SidebarMenuButton size="lg" render={<Link href="/admin" />}>
+              <SidebarMenuButton
+                size="lg"
+                render={<Link href={homeFor(role)} />}
+              >
                 <Image
                   src="/logo.svg"
-                  alt="Next.js logo"
+                  alt={t("nextJsLogo")}
                   width={40}
                   height={40}
                   priority
                 />
                 <span className="flex flex-col">
                   <span className="text-lg font-medium tracking-tight">
-                    churru.
+                    {t("churru2")}{" "}
                   </span>
                   <span className="text-xs text-muted-foreground">
-                    Your daily workspace
+                    {t("yourDailyWorkspace")}{" "}
                   </span>
                 </span>
               </SidebarMenuButton>
@@ -208,23 +213,27 @@ export function AdminShell({
           </SidebarMenu>
         </SidebarFooter>
       </Sidebar>
-      <SidebarInset>
+      <SidebarInset
+        className={boardWorkspace ? "h-dvh min-w-0 overflow-hidden" : "min-w-0"}
+      >
         <header className="sticky top-0 z-20 flex h-16 bg-background shrink-0 items-center justify-between gap-3 border-b px-4 md:px-7">
           <Link
             href={homeFor(role)}
             className="flex items-center gap-2 md:hidden"
-            aria-label="Churru home"
+            aria-label={t("churruHome")}
           >
             <Image src="/logo.svg" alt="" width={32} height={32} />
-            <span className="text-lg tracking-tight">churru</span>
+            <span className="text-lg tracking-tight">{t("churru3")}</span>
           </Link>
           <div className="hidden items-center gap-3 md:flex">
             <SidebarTrigger />
             <Separator orientation="vertical" className="h-5" />
-            <span className="text-sm text-muted-foreground">Workspace</span>
+            <span className="text-sm text-muted-foreground">
+              {t("workspace")}
+            </span>
             <span className="text-muted-foreground">/</span>
             <span className="text-sm">
-              {section?.name ?? "Details"}
+              {copy(section?.name ?? t("details"))}
             </span>
           </div>
           <div className="hidden items-center gap-3 md:flex">
@@ -237,7 +246,7 @@ export function AdminShell({
             <Button
               variant="ghost"
               size="icon"
-              aria-label="Refresh workspace"
+              aria-label={t("refreshWorkspace")}
               disabled={pending}
               onClick={() => startTransition(() => router.refresh())}
             >
@@ -252,7 +261,11 @@ export function AdminShell({
         </header>
         <main
           id="admin-content"
-          className="flex flex-1 flex-col gap-7 p-4 md:p-7 lg:p-9"
+          className={
+            boardWorkspace
+              ? "board-workspace flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-hidden p-4 md:p-6"
+              : "flex min-w-0 flex-1 flex-col gap-7 p-4 md:p-7 lg:p-9"
+          }
         >
           {children}
         </main>

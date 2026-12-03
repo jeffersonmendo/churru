@@ -1,17 +1,22 @@
 "use client";
 
+import { useLocale } from "next-intl";
+import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
-const formatter = new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/Los_Angeles",
-  month: "short",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-  hour12: true,
-});
+const makeFormatter = (locale: string) =>
+  new Intl.DateTimeFormat(locale, {
+    timeZone: "America/Los_Angeles",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 
 export function CaliforniaClock() {
+  const locale = useLocale();
+  const formatter = makeFormatter(locale);
+  const t = useTranslations("App");
   const [now, setNow] = useState<Date | null>(null);
 
   useEffect(() => {
@@ -23,7 +28,7 @@ export function CaliforniaClock() {
     <time
       className="hidden text-sm tabular-nums text-muted-foreground sm:block"
       dateTime={now?.toISOString()}
-      aria-label="Current date and time in California"
+      aria-label={t("currentDateAndTimeInCalifornia")}
     >
       {now ? formatter.format(now) : "--:--"}
     </time>

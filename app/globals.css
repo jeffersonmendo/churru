@@ -28,6 +28,9 @@
   --color-border: var(--border);
   --color-destructive: var(--destructive);
   --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
+  --color-packing: var(--packing);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
@@ -64,6 +67,9 @@
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
   --success: oklch(0.45 0.13 155);
+  --warning: oklch(0.47 0.11 70);
+  --info: oklch(0.47 0.16 250);
+  --packing: oklch(0.48 0.18 305);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
@@ -102,6 +108,9 @@
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
   --success: oklch(0.72 0.15 155);
+  --warning: oklch(0.8 0.14 80);
+  --info: oklch(0.76 0.13 250);
+  --packing: oklch(0.78 0.13 305);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.556 0 0);
@@ -127,11 +136,40 @@
   body {
     @apply bg-background text-foreground;
   }
-  button:not(:disabled), [role="button"]:not(:disabled) {
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
     cursor: pointer;
   }
   html {
     @apply font-sans;
     overscroll-behavior: none;
   }
+}
+
+/* The shell owns viewport height; only board/lanes scroll, never the workspace heading. */
+.board-workspace > :not(.order-board) {
+  flex-shrink: 0;
+}
+.order-board {
+  flex: 1 1 0%;
+  min-height: 0;
+  scrollbar-gutter: stable;
+}
+.order-lane {
+  border-top: 3px solid var(--lane-color);
+}
+.order-lane[data-tone="warning"] {
+  --lane-color: var(--warning);
+}
+.order-lane[data-tone="info"] {
+  --lane-color: var(--info);
+}
+.order-lane[data-tone="packing"] {
+  --lane-color: var(--packing);
+}
+.order-lane[data-tone="success"] {
+  --lane-color: var(--success);
+}
+.order-lane-heading {
+  background: color-mix(in oklch, var(--lane-color) 7%, var(--card));
 }

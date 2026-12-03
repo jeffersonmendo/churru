@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import * as React from "react";
 import { Combobox as ComboboxPrimitive } from "@base-ui/react";
 import { cn } from "cn";
@@ -253,12 +254,13 @@ function ComboboxChip({
   className,
   children,
   showRemove = true,
-  removeLabel = "Remove item",
+  removeLabel,
   ...props
 }: ComboboxPrimitive.Chip.Props & {
   showRemove?: boolean;
   removeLabel?: string;
 }) {
+  const t = useTranslations("App");
   return (
     <ComboboxPrimitive.Chip
       data-slot="combobox-chip"
@@ -271,7 +273,7 @@ function ComboboxChip({
       {children}
       {showRemove && (
         <ComboboxPrimitive.ChipRemove
-          aria-label={removeLabel}
+          aria-label={removeLabel ?? t("removeItem")}
           render={<Button variant="ghost" size="icon-xs" />}
           className="-ml-1 opacity-50 hover:opacity-100"
           data-slot="combobox-chip-remove"

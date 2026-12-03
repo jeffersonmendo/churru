@@ -1,4 +1,7 @@
 "use client";
+
+import { useAdminFormat } from "@/i18n/use-admin-format";
+import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useTransition } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -29,12 +32,16 @@ export function AccountMenu({
   email: string;
   role: StaffRole;
 }) {
+  const { label } = useAdminFormat();
+  const t = useTranslations("App");
   const { isMobile, setOpenMobile } = useSidebar();
   const [pending, startTransition] = useTransition();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        render={<SidebarMenuButton size="lg" aria-label="Open account menu" />}
+        render={
+          <SidebarMenuButton size="lg" aria-label={t("openAccountMenu")} />
+        }
       >
         <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted font-medium">
           {email[0]?.toUpperCase()}
@@ -42,7 +49,7 @@ export function AccountMenu({
         <span className="flex min-w-0 flex-1 flex-col text-left">
           <span className="truncate">{email}</span>
           <span className="text-xs capitalize text-muted-foreground">
-            {role}
+            {label(role)}
           </span>
         </span>
         <HugeiconsIcon icon={ArrowDown01Icon} className="ml-auto" />
@@ -56,7 +63,9 @@ export function AccountMenu({
         <DropdownMenuGroup>
           <DropdownMenuLabel>
             <span className="block truncate">{email}</span>
-            <span className="capitalize">{role} account</span>
+            <span className="capitalize">
+              {t("valueAccount", { v0: label(role) })}
+            </span>
           </DropdownMenuLabel>
           {canAccess(role, "settings") && (
             <DropdownMenuItem
@@ -64,7 +73,7 @@ export function AccountMenu({
               onClick={() => setOpenMobile(false)}
             >
               <HugeiconsIcon icon={Settings01Icon} />
-              Settings
+              {t("settings")}{" "}
             </DropdownMenuItem>
           )}
           <DropdownMenuItem
@@ -72,13 +81,13 @@ export function AccountMenu({
             onClick={() => setOpenMobile(false)}
           >
             <HugeiconsIcon icon={LockPasswordIcon} />
-            Change password
+            {t("changePassword")}{" "}
           </DropdownMenuItem>
           <DropdownMenuItem
             render={<Link href="/" target="_blank" rel="noreferrer" />}
           >
             <HugeiconsIcon icon={Store01Icon} />
-            View storefront
+            {t("viewStorefront")}{" "}
           </DropdownMenuItem>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
@@ -92,8 +101,8 @@ export function AccountMenu({
               })
             }
           >
-            {pending ? <Spinner /> : <HugeiconsIcon icon={Logout01Icon} />}Sign
-            out
+            {pending ? <Spinner /> : <HugeiconsIcon icon={Logout01Icon} />}
+            {t("signOut")}{" "}
           </DropdownMenuItem>
         </DropdownMenuGroup>
       </DropdownMenuContent>
