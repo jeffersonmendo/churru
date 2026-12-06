@@ -1,0 +1,10 @@
+Use case: text-localization / precise-object-edit.
+Asset type: square Churru food combo advertising poster sent by a Spanish-language WhatsApp ordering bot.
+Input image 1 is the EDIT TARGET. Input image 2 is a supporting Maltín Polar product insert, not a layout reference.
+Improve the existing poster with a clear, beautifully integrated Malta upgrade price, retaining its polished orange-and-cream Churru brand design, rounded bold typography, square aspect ratio, accurate Churru wordmark and icon, photorealistic golden crispy TWO stuffed churros, TWO sauce cups, and the Coca-Cola standard drink. Keep the original food delicious and natural, improve balanced spacing only where necessary.
+Preserve the main title verbatim: "Combo Personal".
+Keep the standard combo price "$15" large and unmistakable, without suggesting Malta is included in that price.
+Add a distinct, legible secondary rounded badge with EXACT text "Malta +$3" close to the main price. Give this surcharge excellent mobile readability and enough negative space so it never overlaps the main price or food. Optionally a subtle blue accent matching the Malta label can help differentiate this small badge while the overall brand palette remains orange and cream.
+Include a smaller photorealistic Maltín Polar can, matching image 2, beside the existing Coca-Cola to visually present Malta as an OPTIONAL drink upgrade, not a second included drink. Clearly associate its "+$3" badge with the Malta can. Preserve Coca-Cola as the standard drink.
+Preserve the bottom three inclusions, with professional Spanish typography and no typos: "2 Churros a tu elección", "Bebida a tu elección", "2 Salsas a tu elección". A single beverage is included; the illustration must not imply two beverages in one combo.
+Do not add any other price, discount, QR code, bank info, watermark, or extra slogans. No invented products. Render exact price text with dollar signs. Final must be a clean high-quality square PNG poster, ready for WhatsApp.

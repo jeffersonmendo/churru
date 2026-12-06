@@ -17,13 +17,13 @@ declare
     "tax_inclusive": true,
     "pickup_instructions": "836 King Dr, Daly City, CA 94015.",
     "public_content": {
-      "headline": "Two stuffed churros. Two sauces. Your drink.",
-      "description": "Build your Churru Combo with cheese, ham and cheese, or guava and cheese churros. Choose Guasacaca, pink sauce or corn sauce and a regular drink for $15, or Maltín Polar for $18. Prices include the configured tax. Pickup in Daly City.",
+      "headline": "Dos churros rellenos. Dos salsas. Tu bebida.",
+      "description": "Arma tu Combo Churru con churros de queso, jamón con queso o bocadillo con queso. Elige guasacaca, salsa rosada o salsa de maíz y una bebida regular por $15, o Maltín Polar por $18. Los precios incluyen el impuesto configurado. Recogida en Daly City.",
       "logo_url": null,
-      "contact": "Pickup: 836 King Dr, Daly City, CA 94015.",
+      "contact": "Recogida: 836 King Dr, Daly City, CA 94015.",
       "instagram_url": null,
-      "allergen_notice": "Tell staff about any food allergies before ordering. Ingredient and allergen information must be confirmed before we can advise whether an item is suitable for you.",
-      "cancellation_policy": "Customer-requested cancellation: 50% of the payment toward the order is refundable before preparation begins; no standard refund once preparation has begun. If Churru cancels because of a business problem, the payment is fully refundable. Overpayments remain refundable. Exceptions require owner review. Cancellation does not automatically issue a refund; refunds are handled manually."
+      "allergen_notice": "Informa al equipo sobre cualquier alergia alimentaria antes de pedir. Es necesario confirmar los ingredientes y alérgenos antes de indicar si un producto es adecuado para ti.",
+      "cancellation_policy": "Cancelación solicitada por el cliente: se puede reembolsar el 50% del pago destinado al pedido antes de comenzar la preparación; no hay reembolso estándar una vez iniciada. Si Churru cancela por un problema del negocio, corresponde el reembolso completo. Los pagos de más siguen siendo reembolsables. Las excepciones requieren revisión del propietario. Cancelar no emite un reembolso automáticamente; los reembolsos se gestionan manualmente."
     }
   },
   "payments": [
@@ -32,14 +32,14 @@ declare
       "enabled": true,
       "recipient": "Jefferson Lopez",
       "identifier": "+14157145953",
-      "instructions": "Send the exact order total and include the order number. Do not transfer again while payment is under review."
+      "instructions": "Envía el total exacto del pedido e incluye su número. No vuelvas a transferir mientras revisamos el pago."
     },
     {
       "code": "cash",
       "enabled": true,
       "recipient": null,
       "identifier": null,
-      "instructions": "Pay at pickup."
+      "instructions": "Paga en efectivo al recoger."
     }
   ],
   "consumables": [
@@ -59,75 +59,75 @@ declare
   "messages": [
     {
       "event": "received",
-      "body": "We received order {order_number}. Total: {total}. Follow its progress: {tracking_url}"
+      "body": "🛍️ *Recibimos tu pedido #{order_number}*\n💰 Total: *{total}*\nCompleta las instrucciones de pago del chat para continuar. Tu pedido todavía no está en la cola de cocina."
     },
     {
       "event": "confirmed",
-      "body": "Order {order_number} is confirmed. We will update you when preparation begins. {tracking_url}"
+      "body": "✅ *Tu pedido #{order_number} está confirmado*\nCocina: *{kitchen_status}*\n💰 Total: *{total}*\n💳 {payment_summary}\n🕒 Recogida estimada: *{ready_time}*\nTe avisaremos cuando esté listo 🧡"
     },
     {
       "event": "payment_declared",
-      "body": "Your payment for order {order_number} is under review. Do not transfer again while we verify it. {tracking_url}"
+      "body": "🔎 *Estamos revisando el pago de tu pedido #{order_number}*\nEl equipo debe verificar el ingreso en el banco antes de aceptar el pedido.\n*No vuelvas a transferir.*"
     },
     {
       "event": "payment_verified",
-      "body": "Payment for order {order_number} has been verified. Order total: {total}. {tracking_url}"
+      "body": "✅ *Verificamos el pago de tu pedido #{order_number}*\n💰 Total del pedido: *{total}*\nLa aceptación por cocina y cualquier incidencia se revisan por separado."
     },
     {
       "event": "payment_method_changed",
-      "body": "The payment method for order {order_number} has changed. Check the updated instructions before paying. {tracking_url}"
+      "body": "💳 *Actualizamos el método de pago de tu pedido #{order_number}*\nRevisa las nuevas instrucciones del chat antes de pagar.\n*No hagas otra transferencia si ya pagaste.*"
     },
     {
       "event": "payer_corrected",
-      "body": "The payer information for order {order_number} has been updated for verification. Do not transfer again. {tracking_url}"
+      "body": "👤 *Actualizamos el titular del pago de tu pedido #{order_number}*\nEl equipo revisará la información.\n*No vuelvas a transferir.*"
     },
     {
       "event": "preparing",
-      "body": "We have started preparing order {order_number}. Customer-requested cancellations are no longer eligible for a standard refund. {tracking_url}"
+      "body": "🍳 *Estamos preparando tu pedido #{order_number}*\n🕒 Recogida estimada: *{ready_time}*\nDesde el inicio de preparación, las cancelaciones solicitadas por el cliente no tienen reembolso estándar."
     },
     {
       "event": "packing",
-      "body": "Order {order_number} is being packed for pickup. {tracking_url}"
+      "body": "📦 *Estamos empacando tu pedido #{order_number}*\nTe avisaremos cuando esté listo para recoger 🧡"
     },
     {
       "event": "ready",
-      "body": "Order {order_number} is ready. Follow your pickup instructions and let us know when you arrive. {tracking_url}"
+      "body": "🛍️ *¡Tu pedido #{order_number} está listo para recoger!*\n📍 {pickup_instructions}\nCuando estés en el lugar de recogida, pulsa «Ya llegué» e indica el color y modelo de tu vehículo."
     },
     {
       "event": "customer_arrived",
-      "body": "We have noted your arrival for order {order_number}. Please wait for the pickup handoff. {tracking_url}"
+      "body": "🚗 *Registramos tu llegada para el pedido #{order_number}*\nEspera en tu vehículo mientras el equipo realiza la entrega 🧡"
     },
     {
       "event": "delivered",
-      "body": "Order {order_number} has been delivered. Thank you for choosing Churru! {tracking_url}"
+      "body": "🧡 *Entregamos tu pedido #{order_number}*\n¡Gracias por elegir Churru! Esperamos que lo disfrutes."
     },
     {
       "event": "eta_updated",
-      "body": "The ready-time estimate for order {order_number} has changed. Check the latest update: {tracking_url}"
+      "body": "🕒 *Actualizamos la hora de tu pedido #{order_number}*\nNueva recogida estimada: *{ready_time}*\nGracias por tu paciencia 🧡"
     },
     {
       "event": "issue_reported",
-      "body": "Order {order_number} needs attention. A staff member will review it; check the latest update: {tracking_url}"
+      "body": "⚠️ *Tu pedido #{order_number} necesita revisión*\nEl equipo revisará la incidencia.\n*No vuelvas a transferir mientras se revisa un pago.*"
     },
     {
       "event": "issue_resolved",
-      "body": "The reported issue with order {order_number} has been resolved. Check the latest update: {tracking_url}"
+      "body": "✅ *Resolvimos la incidencia del pedido #{order_number}*\nPuedes consultar el estado actualizado de tu pedido."
     },
     {
       "event": "cancelled",
-      "body": "Order {order_number} has been cancelled. Any refund is reviewed separately under the cancellation policy; cancellation does not mean a refund was sent. {tracking_url}"
+      "body": "📋 *Tu pedido #{order_number} fue cancelado*\nCualquier reembolso se revisa por separado según la política de cancelación.\nCancelar no significa que ya se haya enviado un reembolso."
     },
     {
       "event": "expired",
-      "body": "The unpaid reservation for order {order_number} expired. Do not send a late payment without checking with staff. {tracking_url}"
+      "body": "⏳ *La reserva del pedido #{order_number} venció*\n*No transfieras ahora.*\nSi ya pagaste, escribe PEDIDOS y registra el pago para que el equipo revise el ingreso y la disponibilidad."
     },
     {
       "event": "no_show",
-      "body": "Order {order_number} was marked as not collected. Contact staff to review the situation and any applicable refund. {tracking_url}"
+      "body": "📋 *Tu pedido #{order_number} figura como no retirado*\nContacta al equipo desde Información para revisar la situación y cualquier reembolso que corresponda."
     },
     {
       "event": "refund_recorded",
-      "body": "A completed refund has been recorded for order {order_number}. Staff can confirm the amount and payment reference. {tracking_url}"
+      "body": "💰 *Registramos un reembolso realizado para el pedido #{order_number}*\nEl equipo puede confirmar el importe y la referencia."
     }
   ]
 }$json$;
@@ -188,17 +188,17 @@ begin
   },
   {
     "slug": "drinks",
-    "name": "Drinks",
+    "name": "Bebidas",
     "sort_order": 2
   },
   {
     "slug": "sauces",
-    "name": "Sauces",
+    "name": "Salsas",
     "sort_order": 3
   },
   {
     "slug": "packaging",
-    "name": "Packaging",
+    "name": "Empaques",
     "sort_order": 4
   }
 ]$catalog$::jsonb) loop
@@ -212,19 +212,19 @@ begin
   {
     "category": "churros",
     "sku": "CH-CHEESE",
-    "name": "Cheese churro",
+    "name": "Churro de queso",
     "sort_order": 1
   },
   {
     "category": "churros",
     "sku": "CH-HAM-CHEESE",
-    "name": "Ham and cheese churro",
+    "name": "Churro de jamón con queso",
     "sort_order": 2
   },
   {
     "category": "churros",
     "sku": "CH-GUAVA-CHEESE",
-    "name": "Guava and cheese churro",
+    "name": "Churro de bocadillo con queso",
     "sort_order": 3
   },
   {
@@ -242,7 +242,7 @@ begin
   {
     "category": "drinks",
     "sku": "DR-FANTA",
-    "name": "Fanta Orange",
+    "name": "Fanta naranja",
     "sort_order": 6
   },
   {
@@ -255,32 +255,32 @@ begin
   {
     "category": "packaging",
     "sku": "PK-THERMAL",
-    "name": "Insulated foil sleeve",
-    "description": "6.3 x 10.2 inch foil sleeve. Quoted pack: 200 for USD 21.14. Estimated unit cost rounded to cents; checkout charges and discounts are unconfirmed.",
+    "name": "Funda térmica de aluminio",
+    "description": "Funda de aluminio de 6.3 × 10.2 pulgadas. Paquete cotizado: 200 por USD 21.14. Costo unitario estimado redondeado a centavos; cargos y descuentos de compra por confirmar.",
     "unit_cost_cents": 11,
     "sort_order": 8
   },
   {
     "category": "packaging",
     "sku": "PK-KRAFT",
-    "name": "Kraft bag with handles",
-    "description": "Brown paper bag, 8 x 4.76 x 10 inches. Quoted pack: 100 for USD 22.09. Estimated unit cost rounded to cents; checkout charges and discounts are unconfirmed.",
+    "name": "Bolsa de papel kraft con asas",
+    "description": "Bolsa de papel marrón de 8 × 4.76 × 10 pulgadas. Paquete cotizado: 100 por USD 22.09. Costo unitario estimado redondeado a centavos; cargos y descuentos de compra por confirmar.",
     "unit_cost_cents": 22,
     "sort_order": 9
   },
   {
     "category": "packaging",
     "sku": "PK-CUP",
-    "name": "2 oz sauce cup with lid",
-    "description": "SIUQ 2 oz portion cup and lid set. Quoted pack: 500 sets for USD 19.93. Estimated unit cost rounded to cents; checkout charges and discounts are unconfirmed.",
+    "name": "Vaso para salsa de 2 oz con tapa",
+    "description": "Vaso SIUQ de 2 oz con tapa. Paquete cotizado: 500 juegos por USD 19.93. Costo unitario estimado redondeado a centavos; cargos y descuentos de compra por confirmar.",
     "unit_cost_cents": 4,
     "sort_order": 10
   },
   {
     "category": "packaging",
     "sku": "PK-NAPKIN",
-    "name": "Brown paper napkin",
-    "description": "Brown disposable paper napkin. Quoted pack: 1000 for USD 21.99. Estimated unit cost rounded to cents; checkout charges and discounts are unconfirmed.",
+    "name": "Servilleta de papel marrón",
+    "description": "Servilleta desechable de papel marrón. Paquete cotizado: 1000 por USD 21.99. Costo unitario estimado redondeado a centavos; cargos y descuentos de compra por confirmar.",
     "unit_cost_cents": 2,
     "sort_order": 11
   },
@@ -293,13 +293,13 @@ begin
   {
     "category": "sauces",
     "sku": "SA-ROSADA",
-    "name": "Pink sauce",
+    "name": "Salsa rosada",
     "sort_order": 13
   },
   {
     "category": "sauces",
     "sku": "SA-CORN",
-    "name": "Corn sauce",
+    "name": "Salsa de maíz",
     "sort_order": 14
   }
 ]$catalog$::jsonb) loop
@@ -312,8 +312,8 @@ begin
 
   for item in select value from jsonb_array_elements('[
     {"name":"Churros","category":"churros","quantity":2,"sort_order":1},
-    {"name":"Drink","category":"drinks","quantity":1,"sort_order":2},
-    {"name":"Sauces","category":"sauces","quantity":2,"sort_order":3}
+    {"name":"Bebida","category":"drinks","quantity":1,"sort_order":2},
+    {"name":"Salsas","category":"sauces","quantity":2,"sort_order":3}
   ]'::jsonb) loop
     select jsonb_agg(jsonb_build_object('product_id',p.id) order by p.sort_order,p.sku)
       into options from churru_private.products p
@@ -326,7 +326,7 @@ begin
       'product_id',product_ids->>(item->>'sku'),'quantity',item->'quantity'));
   end loop;
   result:=churru_private.save_combo(null,
-    '{"slug":"churru-combo","name":"Churru Combo","description":"Two churros, two sauces and one drink.","base_price_cents":1500,"active":false}',
+    '{"slug":"churru-combo","name":"Combo Churru","description":"Dos churros, dos salsas y una bebida.","base_price_cents":1500,"active":false}',
     groups,consumables);
   combo_id:=(result->>'id')::uuid;
   insert into churru_private.audit_log(actor_role,operation,entity_id,details)

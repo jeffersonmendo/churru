@@ -7,13 +7,18 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test:admin": "tsx --test tests/admin.test.ts tests/admin-e2e.test.mjs tests/service.test.ts",
+    "test:admin": "tsx --test tests/admin.test.ts tests/admin-e2e.test.mjs tests/service.test.ts tests/pricing.test.ts tests/combo-adjustment.test.ts",
     "test:admin:e2e": "node scripts/run-admin-e2e.mjs",
     "test:service:e2e": "node scripts/run-admin-e2e.mjs service",
     "test:realtime:e2e": "node scripts/run-admin-e2e.mjs realtime",
     "test:setup": "python3 scripts/test_business_setup.py",
     "admin:create-owner": "node scripts/create-owner.mjs",
-    "test:i18n": "tsx --test tests/i18n.test.ts"
+    "test:i18n": "tsx --test tests/i18n.test.ts",
+    "test:bot": "node --import tsx --test tests/bot.test.ts",
+    "bot:chat": "node --import tsx scripts/bot-chat.mts",
+    "bot:worker": "node --import tsx scripts/bot-worker.mts",
+    "test:bot:integration": "node --import tsx --test tests/bot-integration.test.ts",
+    "test:pricing:e2e": "node scripts/run-admin-e2e.mjs pricing"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

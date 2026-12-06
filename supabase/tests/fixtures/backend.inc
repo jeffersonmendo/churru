@@ -12,14 +12,14 @@ insert into churru_private.admin_members(user_id,role) values
 \ir catalog.inc
 
 -- Configure a complete TEST catalog, not a production sauce decision.
-insert into churru_private.products(id,category_id,sku,name,unit_cost_cents) values
- ('20000000-0000-0000-0000-000000000099','10000000-0000-0000-0000-000000000003','TEST-SAUCE','Test sauce',25);
+insert into churru_private.products(id,category_id,sku,name,unit_cost_cents,sale_price_cents) values
+ ('20000000-0000-0000-0000-000000000099','10000000-0000-0000-0000-000000000003','TEST-SAUCE','Salsa de prueba',25,0);
 insert into churru_private.combo_options(group_id,product_id) values('40000000-0000-0000-0000-000000000003','20000000-0000-0000-0000-000000000099');
 update churru_private.products set unit_cost_cents=100 where sku like 'CH-%';
 update churru_private.products set unit_cost_cents=50 where sku like 'DR-%';
 update churru_private.combos set active=(id='30000000-0000-0000-0000-000000000001');
 insert into churru_private.stock(product_id,on_hand) select id,1000 from churru_private.products on conflict(product_id) do update set on_hand=1000;
-update churru_private.business_settings set launch_ready=true,tax_rate_bps=0,tax_inclusive=false,operating_mode='open',max_wait_minutes=480;
+update churru_private.business_settings set launch_ready=true,operating_mode='open',max_wait_minutes=480;
 insert into churru_private.business_hours(weekday,opens_at,closes_at) select d,'00:00','23:59:59.999999' from generate_series(0,6) d;
 update churru_private.payment_methods set enabled=true,recipient='Test business',identifier='test@example.test';
 

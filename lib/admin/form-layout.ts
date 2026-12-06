@@ -14,6 +14,13 @@ export function visibleFields(
     .fields.filter((field) => field.kind !== "hidden")
     .filter(
       (field) =>
+        operation !== "issue" ||
+        ((field.key !== "p_public_message" || values.p_kind === "other") &&
+          (field.key !== "p_received_cents" ||
+            ["underpayment", "overpayment"].includes(String(values.p_kind)))),
+    )
+    .filter(
+      (field) =>
         operation !== "payment" ||
         values.p_declaration ||
         field.key === "p_amount_cents",
@@ -21,6 +28,12 @@ export function visibleFields(
     .filter(
       (field) =>
         operation !== "advance" || field.key !== "p_target" || !values.p_target,
+    )
+    .map((field) =>
+      operation === "issue" &&
+      ["p_public_message", "p_received_cents"].includes(field.key)
+        ? { ...field, required: true }
+        : field,
     );
 }
 export function usesSheet(

@@ -1,3 +1,4 @@
+import { optionPriceIncrease } from "../pricing";
 import { number, rows, text, type Row } from "./format";
 
 export type CartLine = {
@@ -137,4 +138,35 @@ export function canConfigureCombo(
       }, 0);
       return capacity >= number(group.quantity);
     });
+}
+
+/** Build a display-only draft receipt from the latest server-priced combo options. */
+export function pricedLineSelections(
+  line: CartLine,
+  combo: Row | undefined,
+  products: Row[],
+): Row[] {
+  return rows(combo?.groups).flatMap((group) => {
+    const options = rows(group.options);
+    const ids: string[] =
+      group.selection_mode === "fixed"
+        ? Array(number(group.quantity)).fill(text(options[0]?.product_id))
+        : (line.slots[text(group.id)] ?? []);
+    const counts: Record<string, number> = {};
+    for (const id of ids) counts[id] = (counts[id] ?? 0) + 1;
+    return Object.entries(counts).map(([id, quantity]) => {
+      const unitTotal = options.find(
+        (o) => o.product_id === id,
+      )?.unit_total_cents;
+      return {
+        name: products.find((p) => p.id === id)?.name,
+        quantity,
+        unit_total_cents: unitTotal,
+        price_difference_cents: optionPriceIncrease(
+          unitTotal,
+          options.map((o) => o.unit_total_cents),
+        ),
+      };
+    });
+  });
 }

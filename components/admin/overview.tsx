@@ -46,10 +46,11 @@ export function Overview({ data }: { data: AdminData }) {
       done: rows(data.configuration.payment_methods).some((m) => m.enabled),
     },
     {
-      name: t("taxConfirmed"),
-      detail: t("anExplicitRateIncludingZeroWhenApplicable"),
-      done:
-        settings.tax_rate_bps !== null && settings.tax_rate_bps !== undefined,
+      name: t("productPricesConfigured"),
+      detail: t("everyActiveProductHasASellingPrice"),
+      done: rows(data.configuration.products)
+        .filter((p) => p.active)
+        .every((p) => p.sale_price_cents != null),
     },
     {
       name: t("launchApproved"),
@@ -80,10 +81,7 @@ export function Overview({ data }: { data: AdminData }) {
               operation="business"
               initial={{
                 ...settings,
-                tax_rate_bps:
-                  settings.tax_rate_bps === null
-                    ? ""
-                    : dollars(settings.tax_rate_bps),
+                tax_reserve_bps: dollars(settings.tax_reserve_bps),
               }}
               label={t("manageService")}
               variant="default"

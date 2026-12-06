@@ -1,0 +1,352 @@
+# WhatsApp ordering bot
+
+The deterministic bot uses the same RPC-only backend as the admin panel. It does
+not invent prices, verify Zelle transfers, bypass stock guards, or require an LLM.
+Customer-facing conversation is Spanish, matching the existing transactional
+message defaults; identifiers, operator tooling and documentation are English.
+
+## Test locally without sending messages
+
+Start the existing local Supabase stack and apply pending local migrations:
+
+```bash
+supabase migration up --local
+npm run bot:chat
+```
+
+The console refuses hosted databases. It sends **no WhatsApp messages**, but writes
+real local customer sessions, orders and stock reservations through the normal
+RPCs. Use a dedicated test phone, optionally supplied as an argument:
+
+```bash
+npm run bot:chat -- +15550000999
+```
+
+Enter a choice number or `INICIO`, `MENU`, `INFO`, `PEDIDO`, `PEDIDOS`, `RETOMAR`,
+`REPETIR`, `CONTINUAR`, or `/exit`. Console sessions persist between runs.
+`CONTINUAR` repeats the current prompt; `INICIO` returns to the main menu without
+cancelling already created orders or releasing reservations.
+
+The bot never opens the business or manufactures stock. Open/configure it through
+the admin panel to test checkout: active combo/products, valid tax configuration,
+launch readiness, available inventory, enabled payment methods and available kitchen
+capacity are still required. A closed business can still answer menu/information
+queries and handle existing orders. Opening hours are informational.
+
+## Connect actual WhatsApp
+
+Configure the existing `.env.example` variables in server-side environment storage:
+
+- `NEXT_PUBLIC_APP_URL`: customer-accessible HTTPS application origin for tracking buttons and poster images.
+  For local development, set this to the HTTPS Tailscale Funnel origin, not localhost.
+- `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SECRET_KEY`: backend RPC access.
+- `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`: Cloud API sender credentials.
+- `WHATSAPP_APP_SECRET`: raw-body HMAC verification; this is NOT the access token.
+- `WHATSAPP_VERIFY_TOKEN`: operator-chosen token for Meta's GET challenge.
+- `WHATSAPP_API_VERSION`: explicit supported Graph API version, including `v`.
+- `WHATSAPP_BUSINESS_ACCOUNT_ID`: available for account administration; not needed
+  by the message sender.
+
+Expose the app over HTTPS (a development tunnel can point to the Next.js server).
+In the Meta app's WhatsApp webhook configuration, set the callback to
+`https://<your-host>/api/whatsapp/webhook`, enter the same verification token and
+subscribe to `messages`. Ensure the intended WhatsApp Business Account is subscribed
+to the app and the test recipient is eligible in the Meta test-number setup.
+Restart the development server after changing environment variables.
+
+The handler verifies the unmodified request bytes with `X-Hub-Signature-256`,
+checks the configured phone-number ID and ignores outbound status callbacks. It
+accepts text and native button/list replies, with a 1 MiB streamed request limit.
+No unsigned simulator HTTP endpoint is exposed. Configure additional edge rate
+limits before public launch.
+
+Run the separate notification worker only when ready to send actual messages:
+
+```bash
+npm run bot:worker
+# Process at most one notification and exit:
+npm run bot:worker -- --once
+```
+
+This process sends **real messages**, including pending eligible outbox entries
+in its configured database. Do not start it against console/fixture data expecting
+a dry run. It needs an always-running Node process; starting `next dev` alone does
+not run it. Deploy/supervise it separately from a serverless Next.js application.
+
+## Supported flow
+
+- Current business status, menu, prices, published hours, pickup and payments.
+- Combo selection using configured groups, quantities, repeat rules and product selling prices.
+- Add, remove and replace combos; current RPC quote before checkout.
+- Web-cart import using `CHURRU:<bearer-token>`; repricing requires fresh approval.
+  The current storefront builder is still a placeholder and does not export this
+  handoff yet. The import contract is implemented and integration-tested separately.
+- Cash confirmation, Zelle declaration, last **verified** payer reuse, payer
+  correction and pre-declaration payment-method changes.
+- Multiple active orders, private tracking buttons in post-acceptance notifications,
+  repetition of the last delivered order (no order-history browser), arrival with
+  vehicle description and order-scoped correction requests.
+- Transactional order notifications, native “Ya llegué” action and template rendering.
+
+Unstaffed human handoff has been removed: the bot never promises a staffed inbox
+or pauses indefinitely. Old help sessions are released without discarding bags.
+Bank verification remains a staff action. Standard order-issue reports generate
+specific instructions without requiring staff-written public prose; only `other`
+requires a custom message. Internal notes remain optional and private.
+
+Partial/excess reports record the cumulative amount checked in the bank today
+against the pending declared payer, through the existing payment receipt ledger.
+For a different bank date or payer, staff must use **Record payment** first.
+Duplicate matches require normal payment review. A supplemental customer payment
+is only a new declaration of the actual remaining balance, never verification.
+Missing payments and possible duplicates never instruct another transfer.
+
+## Delivery and recovery
+
+Provider IDs become hashed, bounded command keys. A CAS session lease serializes
+customer turns before side effects, retaining the original input and random tracking
+token for stable replay after interruption. A busy turn returns HTTP 503; the
+provider should retry after the two-minute lease. The next inbound message can also
+recover the previous interrupted turn first. Original provider timestamps control
+the messaging window; duplicate/older deliveries cannot extend it or overwrite a
+newer turn.
+
+Conversation state and the processed receipt are committed **before** replying.
+This deliberately prefers missing replies over blind duplicate sends after a timeout.
+There is no exactly-once HTTP guarantee or durable reply-delivery queue. A customer
+can send `CONTINUAR` or `PEDIDOS` after a lost reply; send failures log no private message
+content. An interrupted turn does not recover until another inbound/retry arrives.
+
+Order notifications use the durable database outbox, one two-minute lease at a time.
+The worker renders actual order totals, uses the same private tracking token and checks the
+24-hour deadline immediately before each HTTP send. Explicit provider rejection is
+retry-safe only if no earlier chunk was accepted. Timeouts, unknown outcomes, expired
+windows and acknowledgement failures require reconciliation rather than automatic
+resends. Admin notification resolution handles those cases. No promotions or paid
+Meta message templates are used.
+
+## Verification
+
+```bash
+npm run test:bot
+npm run test:bot:integration
+```
+
+Unit tests cover checkout, replay, concurrency, interrupted recovery, HMAC validation,
+provider scoping, window guards, payload limits and notification rendering.
+Integration tests create/drop a randomly named database in `supabase_db_churru`, apply
+real domain migrations and exercise real RPCs with a fake sender. They never reset
+the working database or contact WhatsApp. Managed Storage/Realtime/pg_cron are outside
+this domain-only suite; existing full-stack tests cover those integrations.
+
+Protocol references: [Meta webhook verification and signatures](https://developers.secure.facebook.com/docs/graph-api/webhooks/getting-started),
+[Meta interactive message shapes](https://developers.facebook.com/docs/whatsapp/guides/interactive-messages).
+
+## Spanish customer experience
+
+The bootstrap inserts Spanish product/category/group names, public content, payment
+instructions and the 18 formatted transactional defaults directly. There is no
+runtime English-text translation table or old-conversation compatibility layer.
+`bot/message-defaults.json` is the worker fallback; tests enforce parity with the
+bootstrap messages. The data migration updates the existing test database without
+resetting it, inventing stock, opening the business or changing bank recipients.
+
+First-time customers see three native buttons: **Hacer pedido**, **Ver menú** and
+**Más opciones**. Returning customers get **Ver pedido activo** when an order is
+in progress, or **Repetir último** for the last delivered order. Information lives
+under **Más opciones** and remains available through `INFO`, not repeated on the
+purchase/payment path. An unfinished bag/draft is
+resumable and replacement requires approval. Closed, paused, sold-out and reserved
+availability have distinct messages. There are no human-help/contact-team buttons.
+Information combines matching daily schedules, lists split shifts together and
+omits contact text that merely repeats the pickup address. It has no pickup poster.
+
+Customers can change a combo's selections/quantity, remove it or add another.
+Combo descriptions include their configured contents and starting prices. Every
+selection prompt shows option prices in the message body using the backend's
+adjusted selling totals, never in the button/list-row labels. Lists do not repeat
+each short option's title as its description. Receipts show combo quantity/total
+and product names/quantities without duplicate numbering, per-unit equations or
+upgrade comparisons. Zelle is recommended first when enabled, without changing
+bank-verification requirements; its payment instructions do not repeat the receipt.
+A single active order opens directly; multiple active orders use a selector.
+Completed/cancelled orders cannot be browsed, including through saved selectors.
+The most recent expired Zelle reservation remains recoverable through `PEDIDOS`
+to report an already-sent transfer, never to request another payment.
+
+Payment instructions and chat replies never contain tracking links. Notifications
+use a native **Ver mi pedido** URL button only after actual kitchen acceptance;
+reservation, payment-declaration and method-change notices never expose tracking.
+The URL uses `NEXT_PUBLIC_APP_URL` and `?lang=es`, which opens tracking in Spanish
+even with an English browser/cookie, without changing admin language preferences.
+**Ya llegué** is offered only while ready for pickup and before arrival is recorded.
+When combined with tracking it is a separate short reply-button message, since
+Meta's URL CTA and reply buttons have different payload types.
+
+The durable event log is retained. Events already answered in the bot are marked
+skipped in the outbox in the same database transaction. A verified Zelle payment
+that accepts an order uses the single canonical acceptance notification; old
+kitchen-stage notifications are skipped when superseded by the current state.
+
+Existing poster PNGs are sent at the relevant stages (see below); no images or QR
+codes are generated. No fake clipboard button is sent: the Zelle identifier remains selectable text. Meta-approved
+out-of-window templates are not activated; the existing 24-hour window guard stays
+in place until the account has the required approved Spanish templates.
+
+### Existing poster images
+
+`bot/posters.ts` maps the existing `public/poster-*.png` assets to conversation stages:
+
+| Stage                         | Poster                        |
+| ----------------------------- | ----------------------------- |
+| Welcome                       | `poster-how-to-order.png`     |
+| Menu                          | `poster-menu.png`             |
+| Combo picker                  | `poster-personal-combo.png`   |
+| First churro selection        | `poster-churro-selection.png` |
+| First drink selection         | `poster-drink-selection.png`  |
+| First sauce selection         | `poster-sauce-selection.png`  |
+| Payment method choice         | `poster-payment-methods.png`  |
+| Ready-for-pickup notification | `poster-order-pickup.png`     |
+| Delivered notification        | `poster-thank-you.png`        |
+
+Selection posters appear only at the first slot of each group, not again for its
+second churro or sauce. Unknown/mixed categories have no poster. The payment poster
+advertises both Zelle and cash, so it is attached only while both are enabled.
+The ready poster is omitted after arrival is registered. `CONTINUAR` repeats the
+current prompt including its poster; provider duplicate suppression is unchanged.
+
+`poster-personal-combo.png` advertises the **$15** standard combo and explicitly
+shows **Malta +$3** as an optional drink upgrade, not an additional included drink.
+Keep this artwork in sync when changing catalog prices. It is not used to calculate
+or apply a surcharge; backend product prices remain authoritative. Posters are illustrative;
+current availability, required selections, prices and payment instructions still
+come from backend RPCs and remain fully visible in the accompanying text/options.
+
+The Cloud sender resolves allowlisted image paths against `NEXT_PUBLIC_APP_URL`.
+Reply-button and URL CTA messages include the poster as an image header, alongside
+the text and action in one message. Plain poster replies use the text as an image
+caption. Bodies/captions up to 1,024 characters fit without a separate text message;
+longer text is preserved in separate text chunks, never silently truncated.
+
+Lists support text headers only, so the sender omits the poster and puts the
+complete prompt, prices and selector in one interactive message when it fits.
+For example, **Elige tu bebida** and its drink options are never separated merely
+to send an image. The same rule applies to other list-based selection steps.
+All choices are retained instead of dropping navigation or limiting selection to
+three buttons. Bodies above 1,024 characters still require separate text chunks,
+and lists above ten options still require pagination without dropping options.
+When tracking and arrival are both offered, the poster stays on the tracking CTA
+and arrival remains a separate short reply-button message. Images are never
+repeated across chunks or list pages. The local console prints the image path
+without sending or downloading it.
+
+Meta must be able to fetch each root-level PNG over public HTTPS without login.
+Keep the Funnel/deployed app available; localhost is not a usable media origin.
+No media upload, new secret or database migration is required. Include the PNGs
+in deployments. The existing messaging-window and partial-send safeguards also
+apply between the image and each subsequent payload. Test with a mocked sender
+before sending real WhatsApp messages.
+
+Payload references: [Meta reply-button messages](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/interactive-reply-buttons-messages),
+[CTA URL messages](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/interactive-cta-url-messages),
+[list messages](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/interactive-list-messages),
+and [image captions](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/image-messages).
+
+### Tailscale development
+
+Keep `tailscale funnel 3000` running (or deliberately configure background mode).
+Check `tailscale serve status --json` as well as `tailscale funnel status`: a
+foreground Funnel can be present in `Foreground` even if the latter says there is
+no serve config. Do not replace an existing foreground listener to start another.
+The Next development origin allowlist includes the configured public hostname.
+Neither the webhook nor a real notification worker is exercised by unit tests.
+
+## Action-first prompts and cart pickup estimates
+
+Selection prompts start with the next action (for example, **Elige tu segundo
+churro**), followed by applicable guidance and then an italic draft summary. The
+combo name is secondary context, never the repeated heading. Category IDs/slugs
+and configured group quantities determine Spanish selection grammar; custom group
+names are not translated or matched against English text. Repetition guidance
+appears only when allowed; product prices contribute to the calculated combo total.
+Payment, payer and vehicle prompts follow the same action-first hierarchy.
+
+The welcome/menu status does not promise a pickup time before the cart is known.
+`api.quote_cart` returns `estimated_ready_at`, calculated from the actual quoted
+churro components (including combo quantities and fixed selections) plus current
+kitchen work, using the configured capacity and preparation times. The bot review
+uses this field, not `get_menu.business.estimated_ready_at`, which only estimates
+existing workload. No fixed client-side delay is added. Pricing fingerprints and
+private cost filtering are unchanged. Actual acceptance still recalculates the
+order estimate through the shared backend.
+
+## Guided corrections, blocked customers and feedback
+
+Apply `20261206100000_guided_customer_flow.sql` and restart the bot worker when
+updating an existing environment. This migration is additive, preserves receipts
+and existing orders, and does not open the business or manufacture inventory.
+
+Welcomes never use customer names. A customer with a completed order receives a
+returning welcome. Repeated greetings and unrelated text preserve the current
+choice IDs and draft, sending only a concise nudge instead of another poster or
+welcome. `INICIO` is still the explicit way to return to the main menu.
+
+The existing **Report order issue** form has conditional fields and an automatic
+customer-message preview. Standard reports cover a missing payment, re-requested
+or mismatched payer, partial/excess/possible-duplicate/late payments, overdue
+review, and vehicle color/model/full-description corrections. Only partial/excess
+reports need the verified amount; only **Other** needs public prose. The order's
+issue table displays the customer's response and timestamp.
+
+Correction buttons carry issue IDs, not transient menu positions. The backend
+checks ownership, order stage and whether the request is still unanswered.
+A newly delivered request also accepts the customer's direct text reply without
+an extra button press; explicit navigation away cancels that implicit routing.
+Payer replies update only pending declarations. Vehicle replies update the active
+pickup. Neither customer response verifies funds or records a refund.
+
+Blocking is enforced before menu work and still enforced by the shared checkout
+RPC. One notice is checkpointed per blocking period in the customer record, outside
+the expiring conversation; later inbound messages receive no automated reply.
+Notifications are also suppressed while blocked. Unblocking resets the notice
+marker and restores ordering. No financial or order history is deleted.
+
+Delivery creates one `feedback_requested` event scheduled randomly between 20 and
+30 minutes after `delivered_at` (inclusive, with one-second precision). The time is
+chosen once and stored in `details.scheduled_at`; delivery replays do not reroll it.
+The outbox starts at that time, but worker polling, downtime or retries can delay
+actual delivery. Rating eligibility uses the stored event time, not the mutable
+outbox retry time. Surveys created before this change keep their original
+30-minute schedule. The existing separately supervised worker sends
+the rating poster (`public/poster-rating.PNG`) once as a standalone introduction,
+followed by a five-row native emotion selector for experience; the selection
+requests a second five-row selector for churro taste, without repeating the poster.
+Native lists do not support image headers. Both ratings are stored as integers 1–5, scoped
+to the owned completed order, first-answer-wins, and shown on its admin detail.
+Feedback actions do not replace an unfinished ordering prompt or bag. There are
+no reminders and no retroactive surveys for already completed orders.
+
+The existing 24-hour messaging window still applies: an expired or blocked
+recipient is skipped, not contacted with an unapproved template. The worker must
+be running for issue notifications and delayed surveys. Verification uses fake
+senders and isolated databases; never run the real worker as a test.
+
+Design and regression map: [Guided customer flow](whatsapp-flow-improvements.md).
+
+## Step-by-step selection navigation
+
+Each product selection offers **Atrás**, not a destructive return to the bag.
+It removes exactly the last selected unit and opens that choice again: second
+churro to first churro, drink to the last churro, first sauce to drink, and second
+sauce to first sauce. At the first choice it opens the combo picker. Previously
+completed bag items and already-created orders are never cancelled by this action.
+The combo picker has an explicit **Volver al resumen** or **Inicio** exit.
+
+The draft stores choices as chronological runs, so alternating repeated flavors
+undo in the correct order. Only on completing the combo are these runs merged
+into the unique group/product quantity lines required by the quote/checkout RPCs.
+The on-screen draft summary remains grouped. No separate history, cursor, session
+state, database migration or new order-cancellation operation is introduced.
+Fixed groups are skipped, non-repeatable choices become available again after
+undo, and depleted selectors still offer **Atrás**. Saved legacy selection buttons
+map to the same safe undo behavior; stale and replayed callbacks cannot undo twice.

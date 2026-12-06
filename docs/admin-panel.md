@@ -56,9 +56,9 @@ Restart Next.js after dependency installations or environment changes as well.
 - Payments: declarations, verified receipts, duplicate-transfer review, partial
   receipts, late/overpaid review, issues, and recording refunds already executed.
 - Products/categories: names, descriptions, external image URLs, ingredients,
-  allergens, costs, supplements, order, activation, and archival/unarchival.
+  allergens, costs, selling prices, product taxes, order, activation, and archival/unarchival.
 - Combos: editable groups, fixed/customer selection, exact quantities, repeat rules,
-  allowed products, per-option supplements, and mandatory consumables.
+  allowed products and mandatory consumables. Totals are calculated from selected products.
 - Inventory: physical/available/reserved/committed stock, adjustments with reasons,
   held-order references, reservation extension, and recent movement history.
 - Production: plans distinct from actual stock-adding production and its costs.
@@ -139,8 +139,7 @@ customer, payment, and combo editing in one view; only the server-priced quote a
 customer approval use a separate review stage. Navigation collapses into
 a mobile sheet. The account dropdown includes role-scoped settings, password change,
 storefront access, and sign-out. Primitives use flat borders without decorative
-shadows; keyboard-focus and validation indicators are preserved. Product supplements
-open a focused substep instead of adding an input to every selected product.
+shadows; keyboard-focus and validation indicators are preserved. Product prices and taxes are edited in the product catalog, not overridden in combo groups.
 Forms have labeled controls, validation feedback, progress states, and toast results.
 All image URL fields use the shared `image` form kind and file-upload control:
 product photos and the logo in Settings → Web & brand. Existing image URLs still

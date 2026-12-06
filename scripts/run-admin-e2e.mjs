@@ -17,7 +17,11 @@ import { randomBytes } from "node:crypto";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const suite = process.argv[2] ?? "admin";
-if (!["admin", "service", "realtime"].includes(suite))
+if (
+  !["admin", "service", "realtime", "tracking", "pricing", "guided"].includes(
+    suite,
+  )
+)
   throw new Error("Unknown isolated browser test suite.");
 const projectId = `churru-e2e-${randomBytes(6).toString("hex")}`;
 await mkdir(join(root, ".e2e"), { recursive: true });
@@ -91,6 +95,7 @@ try {
     "components",
     "hooks",
     "lib",
+    "bot",
     "i18n",
     "messages",
     "public",
@@ -158,9 +163,28 @@ export default { ...config, turbopack: { ...config.turbopack, root: ${JSON.strin
     ],
     { stdio: ["ignore", "ignore", "inherit"] },
   );
-  // Exercise real migrations and all rollback-only SQL suites in this stack,
-  // never in the operator's working database.
-  await command("supabase", ["test", "db", "--workdir", workdir]);
+  // Tracking owns a bounded contract suite; other runners exercise all SQL tests.
+  // Both paths use real migrations and rollback-only tests, never the working DB.
+  const trackingTests = join(supabaseDir, "tracking-tests");
+  if (suite === "tracking") {
+    await mkdir(trackingTests);
+    await cp(
+      join(supabaseDir, "tests/012_customer_tracking.test.sql"),
+      join(trackingTests, "012_customer_tracking.test.sql"),
+    );
+    await cp(
+      join(supabaseDir, "tests/fixtures"),
+      join(trackingTests, "fixtures"),
+      { recursive: true },
+    );
+  }
+  await command("supabase", [
+    "test",
+    "db",
+    ...(suite === "tracking" ? [trackingTests] : []),
+    "--workdir",
+    workdir,
+  ]);
   const state = JSON.parse(
     execFileSync(
       "supabase",
@@ -226,9 +250,15 @@ export default { ...config, turbopack: { ...config.turbopack, root: ${JSON.strin
       [
         join(
           root,
-          suite === "service"
-            ? "scripts/test-service.mjs"
-            : "scripts/test-admin.mjs",
+          suite === "guided"
+            ? "scripts/test-guided-issues.mjs"
+            : suite === "service"
+              ? "scripts/test-service.mjs"
+              : suite === "tracking"
+                ? "scripts/test-tracking.mjs"
+                : suite === "pricing"
+                  ? "scripts/test-pricing.mjs"
+                  : "scripts/test-admin.mjs",
         ),
       ],
       {

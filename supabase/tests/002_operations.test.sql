@@ -42,7 +42,7 @@ select lives_ok($$select api.admin_advance_order('pack-direct-001',current_setti
 select lives_ok($$select api.admin_report_issue('report-issue-001',current_setting('test.ops_order')::uuid,'other','Test public message','Private operational note')$$,'Issues distinguish public message and private note');
 reset role;
 select is((select on_hand from churru_private.stock where product_id='20000000-0000-0000-0000-000000000001'),1018,'Only real production adds units; starting preparation consumes once');
-select is((select product_name from churru_private.order_components where id=current_setting('test.ops_component')::uuid),'Cheese churro','Accepted product name remains historical');
+select is((select product_name from churru_private.order_components where id=current_setting('test.ops_component')::uuid),'Churro de queso','Accepted product name remains historical');
 select is((select cost_cents from churru_private.orders where id=current_setting('test.ops_order')::uuid),300,'Accepted historical cost does not change with catalog cost');
 select ok(position('Private operational note' in api.get_order_tracking(repeat('o',43))::text)=0,'Tracking hides internal issue notes');
 select ok(api.get_order_tracking(repeat('o',43)) ? 'realtime_topic','Tracking exposes an opaque invalidation topic');

@@ -176,7 +176,7 @@ export function DataTable({
               </div>
             );
           if (c.kind === "label") return label(value);
-          if (c.kind === "money") return money(value);
+          if (c.kind === "money") return value == null ? "—" : money(value);
           if (c.kind === "date") return dateTime(value);
           if (c.kind === "status") return <StatusBadge value={value} />;
           if (c.kind === "boolean")

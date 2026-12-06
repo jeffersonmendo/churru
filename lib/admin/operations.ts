@@ -112,7 +112,11 @@ export const operations = {
         image: { bucket: "product-images" },
       }),
       f("unit_cost_cents", "Unit cost (USD)", "money", { default: "0.00" }),
-      f("supplement_cents", "Supplement (USD)", "money", { default: "0.00" }),
+      f("sale_price_cents", "Selling price (USD)", "money"),
+      f("tax_rate_bps", "Product tax rate (%)", "percent", { default: "0.00" }),
+      f("tax_inclusive", "Tax included in selling price", "boolean", {
+        default: false,
+      }),
       f("ingredients", "Ingredients", "tags", {
         required: false,
       }),
@@ -137,7 +141,15 @@ export const operations = {
       f("name", "Name", "text", { placeholder: "e.g. Family combo" }),
       f("slug", "URL slug"),
       f("description", "Description", "textarea", { required: false }),
-      f("base_price_cents", "Base price (USD)", "money"),
+      f("price_adjustment_bps", "Combo price adjustment (%)", "percent", {
+        default: "0.00",
+        min: -100,
+        max: 100,
+      }),
+      f("price_adjustment_cents", "Combo price adjustment (USD)", "money", {
+        default: "0.00",
+        min: -2147483647,
+      }),
       f("active", "Active", "boolean", { default: false }),
       f("sort_order", "Display order", "integer", { default: 0 }),
       f("archived_at", "Archive date", "datetime", {
@@ -346,23 +358,34 @@ export const operations = {
   issue: {
     title: "Report order issue",
     description:
-      "The customer sees the public message, never your internal note.",
+      "Select the issue and send the generated instructions. Internal notes stay private.",
     rpc: "admin_report_issue",
     fields: [
       order,
       f("p_kind", "Issue type", "select", {
         options: choose(
           "payment_missing",
+          "payer_request",
           "payer_mismatch",
           "underpayment",
           "overpayment",
           "possible_duplicate",
           "late_payment",
           "review_overdue",
+          "vehicle_color",
+          "vehicle_model",
+          "vehicle_details",
           "other",
         ),
       }),
-      f("p_public_message", "Customer-facing message", "textarea"),
+      f("p_received_cents", "Total bank amount received (USD)", "money", {
+        required: false,
+        min: 1,
+        help: "Confirm the cumulative amount actually received today from the declared payer. This records verified funds, not a customer claim. For another bank date or a different payer, use Record payment first.",
+      }),
+      f("p_public_message", "Customer-facing message", "textarea", {
+        required: false,
+      }),
       f("p_internal_note", "Internal note", "textarea", { required: false }),
     ],
   },
@@ -487,11 +510,9 @@ export const operations = {
       f("launch_ready", "Launch setup is complete", "boolean", {
         default: false,
       }),
-      f("tax_rate_bps", "Tax rate (%)", "percent", {
-        required: false,
-        help: "Leave blank if unconfirmed. An explicit 0 means a confirmed zero rate.",
+      f("tax_reserve_bps", "Internal tax reserve (%)", "percent", {
+        default: "20.00",
       }),
-      f("tax_inclusive", "Prices include tax", "boolean", { default: false }),
       f("pickup_instructions", "Pickup instructions", "textarea", {
         required: false,
       }),

@@ -219,7 +219,8 @@ export type Database = {
           p_key: string;
           p_kind: string;
           p_order: string;
-          p_public_message: string;
+          p_public_message?: string;
+          p_received_cents?: number;
         };
         Returns: Json;
       };
@@ -364,6 +365,29 @@ export type Database = {
         Returns: Json;
       };
       bot_customer_context: { Args: { p_phone: string }; Returns: Json };
+      bot_block_notice: {
+        Args: { p_key: string; p_phone: string };
+        Returns: Json;
+      };
+      bot_respond_issue: {
+        Args: {
+          p_key: string;
+          p_phone: string;
+          p_issue: string;
+          p_response: string;
+        };
+        Returns: Json;
+      };
+      bot_rate_order: {
+        Args: {
+          p_key: string;
+          p_phone: string;
+          p_order: string;
+          p_dimension: string;
+          p_rating: number;
+        };
+        Returns: Json;
+      };
       bot_declare_zelle: {
         Args: {
           p_amount_cents: number;

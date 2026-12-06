@@ -40,7 +40,9 @@ export function productInitial(p: Row) {
     ...p,
     p_id: p.id,
     unit_cost_cents: dollars(p.unit_cost_cents),
-    supplement_cents: dollars(p.supplement_cents),
+    sale_price_cents:
+      p.sale_price_cents == null ? "" : dollars(p.sale_price_cents),
+    tax_rate_bps: String(number(p.tax_rate_bps) / 100),
     ingredients: Array.isArray(p.ingredients) ? p.ingredients : [],
     allergens: Array.isArray(p.allergens) ? p.allergens : [],
     archived_at: p.archived_at ? localDatetime(text(p.archived_at)) : "",
@@ -57,12 +59,12 @@ export function Catalog({ data }: { data: AdminData }) {
   const initialCombo = (c: Row) => ({
     ...c,
     p_id: c.id,
-    base_price_cents: dollars(c.base_price_cents),
+    price_adjustment_bps: dollars(c.price_adjustment_bps),
+    price_adjustment_cents: dollars(c.price_adjustment_cents),
     p_groups: rows(c.groups).map((g) => ({
       ...g,
       options: rows(g.options).map((o) => ({
         product_id: o.product_id,
-        supplement_cents: o.supplement_cents ?? null,
       })),
     })),
     p_consumables: rows(c.consumables).map((c) => ({
@@ -114,8 +116,8 @@ export function Catalog({ data }: { data: AdminData }) {
                 { key: "category_name", label: t("category") },
                 { key: "unit_cost_cents", label: t("unitCost"), kind: "money" },
                 {
-                  key: "supplement_cents",
-                  label: t("supplement"),
+                  key: "sale_price_cents",
+                  label: t("sellingPrice"),
                   kind: "money",
                 },
                 { key: "active", label: t("active"), kind: "boolean" },
@@ -202,10 +204,12 @@ export function Catalog({ data }: { data: AdminData }) {
                             className="text-primary"
                           />
                           <span className="text-3xl font-medium tracking-tight">
-                            {money(c.base_price_cents)}
+                            {c.min_price_cents == null
+                              ? t("priceNotConfigured")
+                              : money(c.min_price_cents)}
                           </span>
                           <span className="text-sm text-muted-foreground">
-                            {t("basePriceSupplementsApply")}{" "}
+                            {t("calculatedFromProducts")}{" "}
                           </span>
                         </div>
                       </div>
@@ -243,7 +247,7 @@ export function Catalog({ data }: { data: AdminData }) {
               <EmptyHeader>
                 <EmptyTitle>{t("createYourFirstCombo")}</EmptyTitle>
                 <EmptyDescription>
-                  {t("defineItsBasePriceSelectionGroupsAndConsumables")}{" "}
+                  {t("defineItsSelectionGroupsAndConsumables")}{" "}
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>

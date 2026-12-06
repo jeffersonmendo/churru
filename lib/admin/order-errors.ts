@@ -1,4 +1,5 @@
 const businessErrors = {
+  "Combo adjustment exceeds total": "comboAdjustmentExceedsTotal",
   "Customer is blocked": "customerBlocked",
   "Business is not accepting orders": "manualOrderBusinessNotAccepting",
   "Payment method unavailable": "manualOrderPaymentUnavailable",
@@ -9,6 +10,8 @@ const businessErrors = {
   "Repeated selections are not allowed": "manualOrderRepeatedSelections",
   "Combo unavailable": "manualOrderComboUnavailable",
   "Selected product unavailable": "manualOrderProductUnavailable",
+  "Product selling price is not configured": "manualOrderProductPriceMissing",
+  "Order total must be positive": "manualOrderPositiveTotalRequired",
   "Required consumable unavailable": "manualOrderProductUnavailable",
 } as const;
 
@@ -25,6 +28,14 @@ export function manualOrderErrorKey(error: { code: string; message: string }) {
 }
 
 const operationErrors = {
+  "Received amount does not match issue type": "issueReceivedMismatch",
+  "Received amount is less than recorded payments": "issueReceivedBelowLedger",
+  "Pending declaration required": "issuePendingDeclarationRequired",
+  "Matching bank transfer requires payment review":
+    "issueDuplicateRequiresReview",
+  "Customer has not arrived for pickup": "issuePickupRequired",
+  "Order is no longer active": "issueOrderInactive",
+  "Zelle issue requires a Zelle order": "issueZelleRequired",
   "Order is not confirmed": "orderNotConfirmed",
   "Order is not queued": "orderStageChanged",
   "Invalid kitchen transition": "orderStageChanged",

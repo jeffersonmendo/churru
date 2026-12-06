@@ -689,7 +689,9 @@ try {
       exact: true,
     })
     .check();
-  sql("update churru_private.combos set base_price_cents=1600;");
+  sql(
+    "update churru_private.products set sale_price_cents=600 where sku='DR-COKE';",
+  );
   // Live catalog changes revoke approval without discarding the draft order.
   await expect(
     manualDialog.getByRole("button", {
@@ -796,7 +798,9 @@ try {
   await manualDialog
     .getByRole("button", { name: copy.cancel, exact: true })
     .click();
-  sql("update churru_private.combos set base_price_cents=1500;");
+  sql(
+    "update churru_private.products set sale_price_cents=500 where sku='DR-COKE';",
+  );
   await manualPage.setViewportSize({ width: 390, height: 844 });
   await manualPage
     .getByRole("button", { name: copy.newManualOrder, exact: true })

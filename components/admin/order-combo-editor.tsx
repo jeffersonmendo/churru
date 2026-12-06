@@ -16,6 +16,7 @@ import {
   FormOverlayBody,
   FormOverlayFooter,
 } from "./form-overlay";
+import { optionPriceIncrease } from "@/lib/pricing";
 import { ProductThumbnail } from "./product-thumbnail";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -124,7 +125,9 @@ export function OrderComboEditor({
                         <ItemContent>
                           <ItemTitle>{text(c.name)}</ItemTitle>
                           <ItemDescription>
-                            {money(c.base_price_cents)}
+                            {c.min_price_cents == null
+                              ? t("priceNotConfigured")
+                              : money(c.min_price_cents)}
                             {!available && ` · ${t("notEnoughStock")}`}
                           </ItemDescription>
                         </ItemContent>
@@ -211,15 +214,19 @@ export function OrderComboEditor({
                             const left = Math.max(0, stock - (demand[id] ?? 0));
                             const canAdd =
                               ready &&
+                              product?.sale_price_cents != null &&
                               Number.isInteger(line.quantity) &&
                               line.quantity > 0 &&
                               selected.length < number(group.quantity) &&
                               (group.allow_repeats || count === 0) &&
                               left >= line.quantity;
-                            const supplement =
-                              option.supplement_cents == null
-                                ? number(product?.supplement_cents)
-                                : number(option.supplement_cents);
+                            const productPrice = option.unit_total_cents;
+                            const increase = optionPriceIncrease(
+                              productPrice,
+                              rows(group.options).map(
+                                (o) => o.unit_total_cents,
+                              ),
+                            );
                             const changeCount = (add: boolean) => {
                               if (add && !canAdd) return;
                               const next = [...selected];
@@ -240,8 +247,14 @@ export function OrderComboEditor({
                                       ? t("inventoryNotTracked")
                                       : t("stockRemaining", { v0: left })}
                                     {stock === 0 && ` · ${label("sold_out")}`}
-                                    {supplement > 0 &&
-                                      ` · +${money(supplement)}`}
+                                    {` · ${productPrice == null ? t("priceNotConfigured") : money(productPrice)}`}
+                                    {increase != null && increase > 0 && (
+                                      <span className="block">
+                                        {t("increaseFromLowest", {
+                                          v0: money(increase),
+                                        })}
+                                      </span>
+                                    )}
                                   </ItemDescription>
                                 </ItemContent>
                                 <ItemActions>

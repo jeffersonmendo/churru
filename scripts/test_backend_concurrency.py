@@ -67,17 +67,17 @@ def run():
             # pg_cron runs only in its configured database (postgres), where the
             # normal migration suite tests it. This database tests row locks.
             # Storage is verified in the full-stack suite, not this domain-only DB.
-            if migration.name.endswith(("_scheduler.sql", "_product_images.sql", "_brand_images.sql")):
+            if migration.name.endswith(("_scheduler.sql", "_product_images.sql", "_brand_images.sql", "_staff_realtime.sql")):
                 continue
             sql(migration.read_text())
         sql((ROOT / "supabase/tests/fixtures/catalog.inc").read_text())
         sql("""
-          update churru_private.business_settings set launch_ready=true,tax_rate_bps=0,tax_inclusive=false,operating_mode='open',max_wait_minutes=480;
+          update churru_private.business_settings set launch_ready=true,operating_mode='open',max_wait_minutes=480;
           insert into churru_private.business_hours(weekday,opens_at,closes_at) select d,'00:00','23:59:59.999999' from generate_series(0,6) d;
           update churru_private.combos set active=true;
           update churru_private.payment_methods set enabled=true where code='cash';
-          insert into churru_private.products(id,category_id,sku,name) values
-            ('20000000-0000-0000-0000-000000000099','10000000-0000-0000-0000-000000000003','TEST-SAUCE','Test sauce');
+          insert into churru_private.products(id,category_id,sku,name,sale_price_cents) values
+            ('20000000-0000-0000-0000-000000000099','10000000-0000-0000-0000-000000000003','TEST-SAUCE','Test sauce',0);
           insert into churru_private.combo_options(group_id,product_id) values
             ('40000000-0000-0000-0000-000000000003','20000000-0000-0000-0000-000000000099');
           insert into churru_private.stock(product_id,on_hand) values('20000000-0000-0000-0000-000000000099',2);

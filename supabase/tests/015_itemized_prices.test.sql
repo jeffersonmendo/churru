@@ -1,0 +1,28 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+set local search_path=public,extensions;
+set local timezone='America/Los_Angeles';
+grant usage on schema extensions to anon,authenticated,service_role;
+select no_plan();
+\ir fixtures/backend.inc
+select is(api.quote_cart(pg_temp.items('20000000-0000-0000-0000-000000000007'))->'items'->0->'selections'->1->>'unit_total_cents','800','Maltin receipt records its full unit selling price');
+select is(api.quote_cart(pg_temp.items('20000000-0000-0000-0000-000000000007'))->'items'->0->'selections'->1->>'price_difference_cents','300','Maltin receipt explains its increase over the lowest-priced drink');
+select is((select sum((x->>'unit_total_cents')::integer*(x->>'quantity')::integer)::integer from jsonb_array_elements(api.quote_cart(pg_temp.items('20000000-0000-0000-0000-000000000007'))->'items'->0->'selections') x),1800,'Receipt line amounts reconcile with the combo total');
+update churru_private.combos set price_adjustment_bps=-1000 where id='30000000-0000-0000-0000-000000000001';
+select is(api.quote_cart(pg_temp.items('20000000-0000-0000-0000-000000000007'))->'items'->0->'selections'->1->>'price_difference_cents','270','Displayed upgrade amount reflects the combo discount');
+set local role service_role;
+set local request.jwt.claims='{"role":"service_role"}';
+select api.bot_receive_message('receipt-inbound-001','+15550000001',now());
+select api.bot_set_customer_name('receipt-name-001','+15550000001','Receipt customer');
+select set_config('test.receipt_order',api.bot_create_order('receipt-order-001','+15550000001',pg_temp.items('20000000-0000-0000-0000-000000000007'),api.quote_cart(pg_temp.items('20000000-0000-0000-0000-000000000007'))->>'fingerprint','cash',repeat('r',43))->>'order_id',true);
+select set_config('test.receipt_context',api.bot_customer_context('+15550000001')::text,true);
+reset role;
+select is(current_setting('test.receipt_context')::jsonb->'orders'->0->'items'->0->'selections'->1->>'unit_total_cents','720','WhatsApp context exposes accepted itemized unit totals');
+select ok(not ((current_setting('test.receipt_context')::jsonb->'orders'->0->'items')::text ~ 'cost_cents|unit_cost_cents|tax_reserve'),'Customer receipt items never expose internal costs or reserves');
+update churru_private.products set sale_price_cents=900 where sku='DR-MALTIN';
+update churru_private.products set sale_price_cents=800 where sku='DR-COKE';
+select is(api.get_order_tracking(repeat('r',43))->'items'->0->'selections'->1->>'unit_total_cents','720','Tracking item unit price remains the accepted amount after a catalog change');
+select is(api.get_order_tracking(repeat('r',43))->'items'->0->'selections'->1->>'price_difference_cents','270','Tracking retains its original upgrade comparison, not a current catalog comparison');
+select is(api.get_order_tracking(repeat('r',43))->>'total_cents','1620','Accepted discounted invoice total stays unchanged');
+select * from finish();
+rollback;

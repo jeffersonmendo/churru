@@ -8,8 +8,9 @@ indexes, one-time production catalog initialization, Realtime invalidations, and
 expiration. Next.js and the WhatsApp integration must use RPCs, never table queries.
 
 The admin UI and customer tracking are now implemented; see `admin-panel.md`.
-This database layer does **not** implement the WhatsApp webhook HTTP handler/message sender,
-banking integration or deployment to a hosted project. Product photos and logos use
+The WhatsApp webhook, conversation engine, sender and local console are implemented
+separately; see [`whatsapp-bot.md`](whatsapp-bot.md). Banking integration and hosted
+deployment are not implemented. Product photos and logos use
 the public `product-images` and `brand-images` Storage buckets (migrations
 `20261128124000` and `20261128140000`), with
 active owner/admin-only inserts, user-ID folders, a 5 MB limit and a raster-image
@@ -64,13 +65,15 @@ service-role client impersonating an administrator.
 | Messaging and observability | `message_templates`, `notification_outbox`, `analytics_events`, `commands`, `audit_log` |
 
 Relationships use foreign keys. History is retained rather than cascade-deleted.
-Combos have exact-quantity selection groups, optional per-option supplements,
+Combos have exact-quantity selection groups with product-derived selling prices,
 repeat rules, fixed groups, and mandatory consumables. A product cannot appear in
 multiple groups or both a group and consumables of one combo: disjoint pools make
 single-combo availability exact. Products can be shared across different combos.
 
-Money is integer USD cents; tax is basis points with explicit inclusive/exclusive
-pricing. Snapshots retain accepted combo/product names, selections, prices, tax,
+Money is integer USD cents; each product owns its selling price and tax in basis
+points with explicit inclusive/exclusive pricing. Combos have no base prices or
+option price overrides. Internal tax reserves are separate report estimates on
+positive period profit; they never affect customer charges. See [product pricing](product-pricing.md). Snapshots retain accepted combo/product names, selections, prices, tax,
 costs, tracking policy, and payment instructions. Catalog changes do not rewrite them.
 
 ## RPC surface

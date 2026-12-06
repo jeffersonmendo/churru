@@ -1,5 +1,6 @@
 "use client";
 
+import { useCopy } from "@/i18n/use-copy";
 import { useAdminFormat } from "@/i18n/use-admin-format";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
@@ -34,10 +35,12 @@ import {
   transferAction,
 } from "@/lib/admin/service";
 import { ProductThumbnail } from "./product-thumbnail";
+import { ComboAdjustmentLine } from "./combo-adjustment-line";
 
 export function OrderDetail({ order: o }: { order: Row }) {
   const { money, dateTime, label } = useAdminFormat();
   const t = useTranslations("App");
+  const copy = useCopy();
   const customer = record(o.customer);
   const token = record(o.tracking);
   const refundPolicy = record(o.refund_policy);
@@ -144,6 +147,7 @@ export function OrderDetail({ order: o }: { order: Row }) {
               <span>{t("tax")}</span>
               <span>{money(o.tax_cents)}</span>
             </div>
+            <ComboAdjustmentLine cents={o.price_adjustment_cents} />
             <div className="flex justify-between font-medium">
               <span>{t("total")}</span>
               <span>{money(o.total_cents)}</span>
@@ -350,7 +354,11 @@ export function OrderDetail({ order: o }: { order: Row }) {
         actions={
           <OperationDialog
             operation="issue"
-            initial={{ p_order: o.id }}
+            initial={{
+              p_order: o.id,
+              order_number: o.order_number,
+              total_cents: o.total_cents,
+            }}
             label={t("reportIssue")}
           />
         }
@@ -361,6 +369,8 @@ export function OrderDetail({ order: o }: { order: Row }) {
             { key: "kind", label: t("type"), kind: "status" },
             { key: "public_message", label: t("customerMessage") },
             { key: "internal_note", label: t("internalNote") },
+            { key: "customer_response", label: copy("Customer response") },
+            { key: "responded_at", label: copy("Responded at"), kind: "date" },
             { key: "resolved_at", label: t("resolved"), kind: "date" },
             { key: "resolution", label: t("resolution") },
           ]}
@@ -375,6 +385,18 @@ export function OrderDetail({ order: o }: { order: Row }) {
           }
         />
       </TablePanel>
+      {o.feedback ? (
+        <Panel title={copy("Customer ratings")}>
+          <p>
+            {copy("Experience")}: {String(record(o.feedback).experience ?? "—")}{" "}
+            / 5
+          </p>
+          <p>
+            {copy("Churro flavor")}: {String(record(o.feedback).taste ?? "—")} /
+            5
+          </p>
+        </Panel>
+      ) : null}
       <Panel
         title={t("orderTimeline")}
         description={t("customerFacingAndInternalLifecycleEvents")}

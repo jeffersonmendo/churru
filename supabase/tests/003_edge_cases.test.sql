@@ -11,13 +11,13 @@ select is(api.quote_cart(jsonb_set(pg_temp.items(),'{0,selections}',jsonb_build_
 
 select ok(exists(select 1 from cron.job where jobname='churru-expire-reservations' and active and schedule='* * * * *'),'Reservation expiration is actually scheduled every minute');
 select ok(not has_function_privilege('anon','churru_private.expire_reservations(integer)','EXECUTE') and not has_function_privilege('authenticated','churru_private.expire_reservations(integer)','EXECUTE'),'Internal scheduler function is not callable by clients');
-update churru_private.business_settings set tax_rate_bps=1000;
+update churru_private.products set tax_rate_bps=1000 where sale_price_cents>0;
 select is(api.quote_cart(pg_temp.items())->>'tax_cents','150','Tax-exclusive pricing is calculated in cents');
 select is(api.quote_cart(pg_temp.items())->>'total_cents','1650','Exclusive tax appears in accepted total');
-update churru_private.business_settings set tax_inclusive=true;
+update churru_private.products set tax_inclusive=true where sale_price_cents>0;
 select is(api.quote_cart(pg_temp.items())->>'total_cents','1500','Inclusive pricing preserves the displayed total');
-select is(api.quote_cart(pg_temp.items())->>'subtotal_cents','1364','Inclusive subtotal separates tax from revenue');
-update churru_private.business_settings set tax_rate_bps=0,tax_inclusive=false;
+select is(api.quote_cart(pg_temp.items())->>'subtotal_cents','1365','Inclusive subtotal separates tax from revenue');
+update churru_private.products set tax_rate_bps=0,tax_inclusive=false where id is not null;
 select set_config('test.cost_fingerprint',api.quote_cart(pg_temp.items())->>'fingerprint',true);
 update churru_private.products set unit_cost_cents=110 where id='20000000-0000-0000-0000-000000000001';
 select is(api.quote_cart(pg_temp.items())->>'fingerprint',current_setting('test.cost_fingerprint'),'Private cost changes do not leak into the customer approval fingerprint');

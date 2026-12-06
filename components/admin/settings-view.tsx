@@ -79,8 +79,7 @@ export function SettingsView({ data }: { data: AdminData }) {
                 operation="business"
                 initial={{
                   ...s,
-                  tax_rate_bps:
-                    s.tax_rate_bps === null ? "" : dollars(s.tax_rate_bps),
+                  tax_reserve_bps: dollars(s.tax_reserve_bps),
                 }}
                 label={t("editOperation")}
               />
@@ -90,14 +89,10 @@ export function SettingsView({ data }: { data: AdminData }) {
               "name",
               "operating_mode",
               "launch_ready",
-              "tax_inclusive",
               "pickup_instructions",
             ])}
             <p className="px-4 text-sm text-muted-foreground">
-              {t("confirmedTaxRate")}{" "}
-              {s.tax_rate_bps === null
-                ? t("notConfigured")
-                : `${dollars(s.tax_rate_bps)}%`}
+              {t("internalTaxReserve")} {`${dollars(s.tax_reserve_bps)}%`}
             </p>
           </Panel>
         </TabsContent>

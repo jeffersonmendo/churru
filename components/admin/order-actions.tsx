@@ -268,7 +268,11 @@ export function OrderActionsMenu({
     items.push({
       operation: "issue",
       label: t("reportIssue"),
-      initial: { p_order: id },
+      initial: {
+        p_order: id,
+        order_number: o.order_number,
+        total_cents: o.total_cents,
+      },
     });
     items.push({
       operation: o.status === "payment_review" ? "review" : "cancel",

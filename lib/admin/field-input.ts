@@ -38,9 +38,9 @@ export function fieldInputAttributes(field: FieldSpec): InputAttributes {
       return {
         type: "number",
         inputMode: "decimal",
-        step: "0.01",
-        min: 0,
-        max: 100,
+        step: field.key === "tax_rate_bps" ? "0.001" : "0.01",
+        min: field.min ?? 0,
+        max: field.max ?? 100,
       };
     case "datetime":
       return { type: "datetime-local" };
@@ -61,6 +61,11 @@ export function acceptsNumericInput(field: FieldSpec, value: string): boolean {
     return (field.min ?? -2147483647) < 0
       ? /^-?\d*$/.test(value)
       : /^\d*$/.test(value);
+  if (
+    (field.kind === "percent" || field.kind === "money") &&
+    (field.min ?? 0) < 0
+  )
+    return /^-?\d*(\.\d*)?$/.test(value);
   if (field.kind === "money" || field.kind === "percent")
     return /^\d*(\.\d*)?$/.test(value);
   return true;

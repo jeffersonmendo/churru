@@ -11,9 +11,13 @@ import {
   findManualCustomer,
 } from "@/app/admin/actions";
 import { rows, record, text, number, type Row } from "@/lib/admin/format";
+import { SelectionPrice } from "./selection-price";
+import { ComboAdjustmentLine } from "./combo-adjustment-line";
+import { selectionAmounts } from "@/lib/pricing";
 import { OrderComboEditor } from "./order-combo-editor";
 import {
   completeLine,
+  pricedLineSelections,
   stockShortages,
   type CartLine,
 } from "@/lib/admin/cart-inventory";
@@ -493,41 +497,52 @@ function Composer({
                     {lines.map((line) => {
                       const combo = combos.find((c) => c.id === line.combo_id);
                       const invalid = !completeLine(line, combos, products);
+                      const selected = pricedLineSelections(
+                        line,
+                        combo,
+                        products,
+                      );
+                      const amounts = selected.map((s) =>
+                        selectionAmounts(
+                          s.unit_total_cents,
+                          s.quantity,
+                          line.quantity,
+                        ),
+                      );
+                      const lineTotal = amounts.every((a) => a !== null)
+                        ? amounts.reduce((sum, a) => sum + a!.total, 0) +
+                          number(combo?.price_adjustment_cents) * line.quantity
+                        : null;
                       return (
                         <Item key={line.id} variant="outline">
                           <ItemContent className="min-w-0">
                             <ItemTitle>
                               {line.quantity} × {text(combo?.name)}
                             </ItemTitle>
-                            <ItemDescription className="line-clamp-none">
-                              {rows(combo?.groups)
-                                .map((g) => {
-                                  const selected =
-                                    g.selection_mode === "fixed"
-                                      ? Array(number(g.quantity)).fill(
-                                          text(rows(g.options)[0]?.product_id),
-                                        )
-                                      : (line.slots[text(g.id)] ?? []);
-                                  const counts = selected.reduce<
-                                    Record<string, number>
-                                  >(
-                                    (all, id) => ({
-                                      ...all,
-                                      [id]: (all[id] ?? 0) + 1,
-                                    }),
-                                    {},
-                                  );
-                                  return `${text(g.name)}: ${Object.entries(
-                                    counts,
-                                  )
-                                    .map(
-                                      ([id, qty]) =>
-                                        `${qty} × ${text(products.find((p) => p.id === id)?.name)}`,
-                                    )
-                                    .join(", ")}`;
-                                })
-                                .join(" · ")}
-                            </ItemDescription>
+                            <ul className="flex flex-col gap-3">
+                              {selected.map((s, index) => (
+                                <li key={index} className="flex flex-col gap-1">
+                                  <p className="text-sm">{text(s.name)}</p>
+                                  <SelectionPrice
+                                    unitTotal={s.unit_total_cents}
+                                    units={number(s.quantity)}
+                                    combos={line.quantity}
+                                    increase={s.price_difference_cents}
+                                  />
+                                </li>
+                              ))}
+                            </ul>
+                            <p className="text-sm font-medium">
+                              {t("comboTotal")}:{" "}
+                              {lineTotal == null ? "—" : money(lineTotal)}
+                            </p>
+                            <ComboAdjustmentLine
+                              cents={combo?.price_adjustment_cents}
+                              quantity={line.quantity}
+                            />
+                            <p className="text-xs text-muted-foreground">
+                              {t("finalUnitPrices")}
+                            </p>
                             {invalid && (
                               <ItemDescription>
                                 {t("orderInventoryChanged")}
@@ -607,10 +622,25 @@ function Composer({
                     <p className="font-medium">
                       {number(item.quantity)} × {text(item.name)}
                     </p>
-                    <p className="text-sm text-muted-foreground">
-                      {rows(item.selections)
-                        .map((s) => `${number(s.quantity)} × ${text(s.name)}`)
-                        .join(" · ")}
+                    <ul className="flex flex-col gap-3">
+                      {rows(item.selections).map((s, index) => (
+                        <li key={index} className="flex flex-col gap-1">
+                          <p className="text-sm">{text(s.name)}</p>
+                          <SelectionPrice
+                            unitTotal={s.unit_total_cents}
+                            units={number(s.quantity)}
+                            combos={number(item.quantity)}
+                            increase={s.price_difference_cents}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                    <ComboAdjustmentLine
+                      cents={item.price_adjustment_cents}
+                      quantity={number(item.quantity)}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      {t("finalUnitPrices")}
                     </p>
                     <p className="text-sm">
                       {money(

@@ -60,7 +60,7 @@ begin
   insert into churru_private.orders(customer_id,source,payment_method,payment_instructions,subtotal_cents,tax_cents,total_cents,tax_rate_bps,tax_inclusive,cost_cents,
     reservation_expires_at,tracking_starts_at,tracking_hours,tracking_expires_at,estimated_ready_at)
   values(v_customer,p_source,p_payment_method,jsonb_build_object('recipient',m.recipient,'identifier',m.identifier,'instructions',m.instructions,
-      'declaration_warning',case when m.code='zelle' then 'Press “I have paid” only after completing the transfer in your banking app.' else null end),
+      'declaration_warning',case when m.code='zelle' then 'Pulsa «Ya realicé el pago» únicamente después de completar la transferencia desde tu aplicación bancaria.' else null end),
     (q->>'subtotal_cents')::integer,(q->>'tax_cents')::integer,(q->>'total_cents')::integer,s.tax_rate_bps,s.tax_inclusive,
     (select sum((x->>'cost_cents')::integer)::integer from jsonb_array_elements(q->'items') x),
     now()+make_interval(mins=>s.reservation_minutes),s.tracking_starts_at,s.tracking_hours,

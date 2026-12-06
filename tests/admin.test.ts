@@ -3,6 +3,8 @@ import {
   phoneParts,
   internationalPhone,
 } from "../lib/admin/phone";
+import { operationSpec } from "../lib/admin/operations";
+import { issuePreview } from "../lib/order-issues";
 import { fieldPlaceholder } from "../lib/admin/field-help";
 import {
   fieldInputAttributes,
@@ -48,6 +50,86 @@ import {
 import { operations, type Operation } from "../lib/admin/operations";
 import { manualOrderErrorKey } from "../lib/admin/order-errors";
 const uuid = "a0000000-0000-4000-8000-000000000001";
+test("standard issue reports require no prose; other and received amounts are conditional", () => {
+  for (const p_kind of [
+    "payer_request",
+    "payer_mismatch",
+    "payment_missing",
+    "possible_duplicate",
+    "late_payment",
+    "review_overdue",
+    "vehicle_color",
+    "vehicle_model",
+    "vehicle_details",
+  ])
+    assert.equal(
+      validateOperation("issue", { p_order: uuid, p_kind }).success,
+      true,
+      p_kind,
+    );
+  assert.equal(
+    validateOperation("issue", { p_order: uuid, p_kind: "other" }).success,
+    false,
+  );
+  assert.equal(
+    validateOperation("issue", {
+      p_order: uuid,
+      p_kind: "other",
+      p_public_message: "Please confirm your request.",
+    }).success,
+    true,
+  );
+  assert.equal(
+    validateOperation("issue", { p_order: uuid, p_kind: "underpayment" })
+      .success,
+    false,
+  );
+  const partial = validateOperation("issue", {
+    p_order: uuid,
+    p_kind: "underpayment",
+    p_received_cents: "12.00",
+  });
+  assert.ok(partial.success);
+  assert.equal(partial.data.p_received_cents, 1200);
+  assert.deepEqual(
+    visibleFields("issue", { p_kind: "payer_request" }).map((f) => f.key),
+    ["p_kind", "p_internal_note"],
+  );
+  assert.ok(
+    visibleFields("issue", { p_kind: "underpayment" }).some(
+      (f) => f.key === "p_received_cents",
+    ),
+  );
+  assert.ok(
+    visibleFields("issue", { p_kind: "other" }).some(
+      (f) => f.key === "p_public_message",
+    ),
+  );
+  const args = rpcArguments(
+    "issue",
+    {
+      p_order: uuid,
+      p_kind: "payer_request",
+      p_received_cents: 1200,
+      p_public_message: "Stale hidden value",
+    },
+    "test-key",
+  );
+  assert.equal(args.p_received_cents, undefined);
+  assert.equal(args.p_public_message, undefined);
+});
+test("issue previews describe a precise remaining balance and never request duplicate missing payments", () => {
+  assert.match(
+    issuePreview("underpayment", 24, 1500, 1200),
+    /Recibimos \$12.00.*\$15.00.*Quedan \$3.00/,
+  );
+  assert.match(
+    issuePreview("payment_missing", 24, 1500),
+    /No vuelvas a transferir/,
+  );
+  assert.match(issuePreview("vehicle_color", 24, 1500), /color/);
+  assert.equal(issuePreview("underpayment", 24, 1500, 1700), "");
+});
 test("manual orders explain known business failures without exposing database details", () => {
   const cases = [
     ["Business is not accepting orders", "manualOrderBusinessNotAccepting"],
@@ -256,7 +338,9 @@ test("product image removal explicitly sends SQL null instead of omitting the fi
       sku: "IMAGE-TEST",
       name: "Product",
       unit_cost_cents: "0",
-      supplement_cents: "0",
+      sale_price_cents: "0",
+      tax_rate_bps: "0",
+      tax_inclusive: false,
       sort_order: 0,
       active: true,
       track_inventory: false,
@@ -498,21 +582,20 @@ test("product command maps catalog fields but cannot set inventory quantities", 
   assert.equal(record(args.p_data).archived_at, null);
   assert.equal("p_data" in args, true);
 });
-test("business tax and money use exact basis points", () => {
+test("internal reserve configuration uses exact basis points", () => {
   const v = validateOperation("business", {
     name: "Churru",
     operating_mode: "closed",
     launch_ready: false,
-    tax_rate_bps: "8.75",
-    tax_inclusive: false,
+    tax_reserve_bps: "8.75",
     pickup_instructions: "",
     p_reason: "Confirmed rate",
   });
   assert.equal(v.success, true);
   if (v.success) {
-    assert.equal(v.data.tax_rate_bps, 875);
+    assert.equal(v.data.tax_reserve_bps, 875);
     const args = rpcArguments("business", v.data, "key");
-    assert.equal(record(args.p_patch).tax_rate_bps, 875);
+    assert.equal(record(args.p_patch).tax_reserve_bps, 875);
     assert.equal(record(args.p_patch).p_reason, undefined);
   }
 });
@@ -556,6 +639,11 @@ test("flat forms include every visible field once, with its own help text", () =
       keys,
       operations[operation].fields
         .filter((field) => field.kind !== "hidden")
+        .filter(
+          (field) =>
+            operation !== "issue" ||
+            !["p_received_cents", "p_public_message"].includes(field.key),
+        )
         .map((field) => field.key),
       operation,
     );
@@ -591,7 +679,9 @@ test("PostgreSQL legacy catalog UUIDs remain selectable without accepting malfor
     sku: "OWN-SKU",
     name: "Own product",
     unit_cost_cents: "0",
-    supplement_cents: "0",
+    sale_price_cents: "0",
+    tax_rate_bps: "0",
+    tax_inclusive: false,
     sort_order: 0,
     active: true,
     track_inventory: true,
@@ -674,7 +764,7 @@ test("combo group IDs are generated in the database and consumables are optional
   const parsed = validateOperation("combo", {
     name: "Own combo",
     slug: "own-combo",
-    base_price_cents: "10",
+    price_adjustment_bps: "0",
     active: false,
     sort_order: 0,
     p_groups: [
@@ -709,7 +799,7 @@ test("empty purchase lines and combo groups give actionable errors, not raw arra
       {
         name: "Own combo",
         slug: "own-combo",
-        base_price_cents: "10",
+        price_adjustment_bps: "0",
         active: false,
         sort_order: 0,
         p_groups: [],
@@ -728,7 +818,7 @@ test("nested validation retains each row and exact input instead of collapsing e
   const parsed = validateOperation("combo", {
     name: "Test combo",
     slug: "test-combo",
-    base_price_cents: "10",
+    price_adjustment_bps: "0",
     active: false,
     sort_order: 0,
     p_groups: [
@@ -923,7 +1013,9 @@ test("ingredient and allergen chips validate and reach RPC data as arrays", () =
     sku: "TAG-001",
     name: "Product with tags",
     unit_cost_cents: "1.00",
-    supplement_cents: "0.00",
+    sale_price_cents: "0.00",
+    tax_rate_bps: "0.00",
+    tax_inclusive: false,
     sort_order: 0,
     active: true,
     track_inventory: true,
@@ -1185,9 +1277,112 @@ test("nested record editors validate with the command schema and retain exact pa
     options: [
       {
         product_id: "20000000-0000-0000-0000-000000000001",
-        supplement_cents: null,
       },
     ],
   });
   assert.deepEqual(valid, []);
+});
+
+test("product pricing has no combo/supplement inputs and preserves three-decimal tax rates", () => {
+  const parsed = validateOperation("product", {
+    category_id: uuid,
+    sku: "PRICE-TEST",
+    name: "Price test",
+    unit_cost_cents: "1.50",
+    sale_price_cents: "5.00",
+    tax_rate_bps: "9.875",
+    tax_inclusive: false,
+    sort_order: 0,
+    active: true,
+    track_inventory: true,
+  });
+  assert.equal(parsed.success, true);
+  if (parsed.success) {
+    assert.equal(parsed.data.sale_price_cents, 500);
+    assert.equal(parsed.data.unit_cost_cents, 150);
+    assert.equal(parsed.data.tax_rate_bps, 987.5);
+    assert.equal(
+      record(rpcArguments("product", parsed.data, "product-rate-test").p_data)
+        .tax_rate_bps,
+      987.5,
+    );
+  }
+  assert.equal(
+    fieldInputAttributes({ key: "tax_rate_bps", label: "Tax", kind: "percent" })
+      .step,
+    "0.001",
+  );
+  assert.equal(
+    operationSpec("combo").fields.some((f) => f.key === "base_price_cents"),
+    false,
+  );
+  assert.equal(
+    operationSpec("product").fields.some((f) => f.key === "supplement_cents"),
+    false,
+  );
+  assert.deepEqual(
+    operationSpec("business")
+      .fields.filter((f) => f.kind === "percent")
+      .map((f) => f.key),
+    ["tax_reserve_bps"],
+  );
+});
+
+test("combo price adjustment accepts signed percentages without changing product prices", () => {
+  const input = {
+    name: "Duo combo",
+    slug: "duo-combo",
+    active: false,
+    sort_order: 0,
+    p_groups: [
+      {
+        name: "Churros",
+        quantity: 4,
+        allow_repeats: true,
+        selection_mode: "customer",
+        sort_order: 0,
+        options: [{ product_id: uuid }],
+      },
+    ],
+  };
+  for (const [value, expected] of [
+    ["-10", -1000],
+    ["12.50", 1250],
+    ["0", 0],
+    ["-100", -10000],
+    ["100", 10000],
+  ] as const) {
+    const parsed = validateOperation("combo", {
+      ...input,
+      price_adjustment_bps: value,
+    });
+    assert.equal(parsed.success, true, value);
+    if (parsed.success)
+      assert.equal(
+        record(rpcArguments("combo", parsed.data, "signed-adjustment").p_data)
+          .price_adjustment_bps,
+        expected,
+      );
+  }
+  for (const value of ["-100.01", "100.01", "-1.001", "NaN", "--10", "+10"]) {
+    const parsed = validateOperation("combo", {
+      ...input,
+      price_adjustment_bps: value,
+    });
+    assert.equal(parsed.success, false, value);
+  }
+  const field = operationSpec("combo").fields.find(
+    (f) => f.key === "price_adjustment_bps",
+  )!;
+  assert.equal(fieldInputAttributes(field).min, -100);
+  assert.equal(fieldInputAttributes(field).max, 100);
+  assert.equal(acceptsNumericInput(field, "-10.25"), true);
+  assert.equal(acceptsNumericInput(field, "--10"), false);
+  assert.equal(
+    acceptsNumericInput(
+      { key: "amount", label: "Money", kind: "money" },
+      "-10",
+    ),
+    false,
+  );
 });

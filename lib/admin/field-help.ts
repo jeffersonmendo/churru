@@ -15,10 +15,16 @@ const descriptions: Record<string, string> = {
     "Choose a JPG, PNG, WebP, or GIF image up to 5 MB. Changes apply when you save the product.",
   unit_cost_cents: "Your cost for one unit in USD, not its selling price.",
   p_unit_cost_cents: "The cost of one unit in USD. Enter dollars, not cents.",
-  supplement_cents:
-    "Extra USD charged when this product is selected. Use 0 for no extra charge.",
-  base_price_cents:
-    "Combo price in USD before product supplements and any additional tax.",
+  sale_price_cents:
+    "Selling price per unit. Combo totals are calculated from the selected products and quantities. Use 0 for an intentionally free component.",
+  tax_rate_bps:
+    "Applicable sales tax for this product. Use 0 to add no tax; this setting does not determine legal taxability.",
+  tax_reserve_bps:
+    "Internal budgeting estimate on positive profit after recorded costs and expenses. Never charged to customers; not a tax payment or operating expense.",
+  price_adjustment_bps:
+    "Use a negative percentage for a discount, a positive percentage for a markup, or 0 for no adjustment. Applies to selected product selling prices before their taxes, rounded per unit. Product costs and stock quantities do not change.",
+  price_adjustment_cents:
+    "Enter a negative amount to subtract exactly that many dollars from each combo total after product taxes, or a positive amount to add it. For example, -2 changes $30 to $28. This is not converted to a percentage and does not change product taxes, costs, or inventory quantities.",
   ingredients: "Type a confirmed ingredient and press Enter to add its tag.",
   allergens:
     "Type a confirmed allergen and press Enter. An empty list does not mean allergen-free.",
@@ -90,7 +96,7 @@ const descriptions: Record<string, string> = {
   launch_ready:
     "Confirm only after catalog, costs, stock, tax, hours, and payments are configured.",
   tax_inclusive:
-    "Enable if your displayed prices already include the configured tax.",
+    "Enable to include this product tax in its selling price. Otherwise tax is added to the selling price.",
   pickup_instructions:
     "Customer-facing directions for finding and collecting an order.",
   basket_count:

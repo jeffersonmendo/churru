@@ -4,6 +4,10 @@ Product scope: [`churru.md`](churru.md).
 
 Admin setup, modules, owner provisioning, and tests: [`docs/admin-panel.md`](docs/admin-panel.md).
 
+WhatsApp bot, local chat console, webhook configuration and tests:
+[`docs/whatsapp-bot.md`](docs/whatsapp-bot.md). Run `npm run bot:chat` to try the
+conversation against local Supabase without sending WhatsApp messages.
+
 Database architecture, RPC contracts, setup, security, tests, and launch checklist:
 [`docs/supabase-backend.md`](docs/supabase-backend.md).
 

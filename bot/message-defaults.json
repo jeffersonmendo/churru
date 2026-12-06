@@ -1,0 +1,20 @@
+{
+  "received": "🛍️ *Recibimos tu pedido #{order_number}*\n💰 Total: *{total}*\nCompleta las instrucciones de pago del chat para continuar. Tu pedido todavía no está en la cola de cocina.",
+  "confirmed": "✅ *Tu pedido #{order_number} está confirmado*\nCocina: *{kitchen_status}*\n💰 Total: *{total}*\n💳 {payment_summary}\n🕒 Recogida estimada: *{ready_time}*\nTe avisaremos cuando esté listo 🧡",
+  "payment_declared": "🔎 *Estamos revisando el pago de tu pedido #{order_number}*\nEl equipo debe verificar el ingreso en el banco antes de aceptar el pedido.\n*No vuelvas a transferir.*",
+  "payment_verified": "✅ *Verificamos el pago de tu pedido #{order_number}*\n💰 Total del pedido: *{total}*\nLa aceptación por cocina y cualquier incidencia se revisan por separado.",
+  "payment_method_changed": "💳 *Actualizamos el método de pago de tu pedido #{order_number}*\nRevisa las nuevas instrucciones del chat antes de pagar.\n*No hagas otra transferencia si ya pagaste.*",
+  "payer_corrected": "👤 *Actualizamos el titular del pago de tu pedido #{order_number}*\nEl equipo revisará la información.\n*No vuelvas a transferir.*",
+  "preparing": "🍳 *Estamos preparando tu pedido #{order_number}*\n🕒 Recogida estimada: *{ready_time}*\nDesde el inicio de preparación, las cancelaciones solicitadas por el cliente no tienen reembolso estándar.",
+  "packing": "📦 *Estamos empacando tu pedido #{order_number}*\nTe avisaremos cuando esté listo para recoger 🧡",
+  "ready": "🛍️ *¡Tu pedido #{order_number} está listo para recoger!*\n📍 {pickup_instructions}\nCuando estés en el lugar de recogida, pulsa «Ya llegué» e indica el color y modelo de tu vehículo.",
+  "customer_arrived": "🚗 *Registramos tu llegada para el pedido #{order_number}*\nEspera en tu vehículo mientras el equipo realiza la entrega 🧡",
+  "delivered": "🧡 *Entregamos tu pedido #{order_number}*\n¡Gracias por elegir Churru! Esperamos que lo disfrutes.",
+  "eta_updated": "🕒 *Actualizamos la hora de tu pedido #{order_number}*\nNueva recogida estimada: *{ready_time}*\nGracias por tu paciencia 🧡",
+  "issue_reported": "⚠️ *Tu pedido #{order_number} necesita revisión*\nEl equipo revisará la incidencia.\n*No vuelvas a transferir mientras se revisa un pago.*",
+  "issue_resolved": "✅ *Resolvimos la incidencia del pedido #{order_number}*\nPuedes consultar el estado actualizado de tu pedido.",
+  "cancelled": "📋 *Tu pedido #{order_number} fue cancelado*\nCualquier reembolso se revisa por separado según la política de cancelación.\nCancelar no significa que ya se haya enviado un reembolso.",
+  "expired": "⏳ *La reserva del pedido #{order_number} venció*\n*No transfieras ahora.*\nSi ya pagaste, escribe PEDIDOS y registra el pago para que el equipo revise el ingreso y la disponibilidad.",
+  "no_show": "📋 *Tu pedido #{order_number} figura como no retirado*\nContacta al equipo desde Información para revisar la situación y cualquier reembolso que corresponda.",
+  "refund_recorded": "💰 *Registramos un reembolso realizado para el pedido #{order_number}*\nEl equipo puede confirmar el importe y la referencia."
+}

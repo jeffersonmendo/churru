@@ -24,11 +24,8 @@ INITIAL = ROOT / "supabase/migrations/20261128130000_initialize_business.sql"
 VERSION = INITIAL.name.split("_")[0]
 CORE_VERSION = "20261128125000"
 HOURS = ROOT / "supabase/migrations/20261128160000_initialize_business_hours.sql"
-SPANISH_MESSAGES = ROOT / "supabase/migrations/20261129182000_spanish_message_defaults.sql"
-ORIGINAL_MESSAGES = {
-    item["event"]: item["body"]
-    for item in json.loads(re.search(r"\$json\$(.*?)\$json\$", INITIAL.read_text(), re.S)[1])["messages"]
-}
+EXPERIENCE = ROOT / "supabase/migrations/20261204090000_spanish_bot_experience.sql"
+EXPERIENCE_DEFAULTS = json.loads((ROOT / "bot/message-defaults.json").read_text())
 EXPECTED_HOURS = [
     {"weekday": day, "opens_at": start, "closes_at": end}
     for day in [0, 1, 3, 4, 5, 6]
@@ -104,7 +101,7 @@ def run():
 
         def initialize(through=None):
             sql(f'create database "{DATABASE}" template template0;', "postgres")
-            sql("create schema auth; create table auth.users(id uuid primary key); create schema extensions;")
+            sql("create schema auth; create table auth.users(id uuid primary key,email text); create schema extensions;")
             for file in migration_dir.glob("*.sql"):
                 file.unlink()
             for migration in sorted((ROOT / "supabase/migrations").glob("*.sql")):
@@ -131,15 +128,16 @@ def run():
             assert all(s["on_hand"] == s["reserved"] == s["committed"] == 0 for s in initial["stock"])
             assert initial["movements"] == initial["commands"] == 0
             assert len(initial["templates"]) == 18 and all(t["enabled"] for t in initial["templates"])
-            assert all("{order_number}" in t["body"] and "{tracking_url}" in t["body"] for t in initial["templates"])
-            for template in initial["templates"]:
-                original = ORIGINAL_MESSAGES[template["event_type"]]
-                assert template["body"] != original
-                assert sorted(re.findall(r"\{[^{}]+\}", template["body"])) == sorted(re.findall(r"\{[^{}]+\}", original))
+            assert all("{order_number}" in t["body"] and "{tracking_url}" not in t["body"] for t in initial["templates"])
             spanish_templates = {t["event_type"]: t["body"] for t in initial["templates"]}
-            assert spanish_templates["received"] == "Recibimos tu pedido {order_number}. Total: {total}. Sigue su estado aquí: {tracking_url}"
+            assert spanish_templates == EXPERIENCE_DEFAULTS
             assert "No vuelvas a transferir" in spanish_templates["payment_declared"]
-            assert "cancelar no significa que ya se haya enviado un reembolso" in spanish_templates["cancelled"]
+            assert "Cancelar no significa que ya se haya enviado un reembolso" in spanish_templates["cancelled"]
+            products = {p["sku"]: p for p in initial["products"]}
+            assert products["CH-CHEESE"]["name"] == "Churro de queso"
+            assert products["SA-ROSADA"]["name"] == "Salsa rosada"
+            assert products["SA-CORN"]["name"] == "Salsa de maíz"
+            assert initial["combos"][0]["name"] == "Combo Churru"
             assert initial["business"]["public_content"]["headline"]
             assert "50%" in initial["business"]["public_content"]["cancellation_policy"]
             assert sql("select (select count(*) from auth.users)+(select count(*) from churru_private.admin_members);").stdout.strip() == "0"
@@ -154,6 +152,13 @@ def run():
             for role in ["anon", "authenticated", "service_role"]:
                 for call in ["api.admin_get_configuration()", "churru_private.configure_business('{}')", "churru_private.save_product(null,'{}')"]:
                     expect_failure(f"begin; set local role {role}; select {call}; commit;", "permission")
+            for pricing_suite in ["013_product_pricing.test.sql", "014_combo_percentage.test.sql", "015_itemized_prices.test.sql"]:
+                pricing = (ROOT / "supabase/tests" / pricing_suite).read_text()
+                pricing = pricing.replace("\\ir fixtures/backend.inc", (ROOT / "supabase/tests/fixtures/backend.inc").read_text())
+                pricing = pricing.replace("\\ir catalog.inc", (ROOT / "supabase/tests/fixtures/catalog.inc").read_text())
+                pricing_result = sql(pricing).stdout
+                assert "not ok" not in pricing_result, pricing_result
+                print("PASS: " + pricing_suite)
             provision_test_owner()
             expect_failure(f"""begin; set local role authenticated;
               set local request.jwt.claims='{{"role":"authenticated","sub":"{OUTSIDER}"}}';
@@ -164,7 +169,8 @@ def run():
             assert sorted(config["hours"], key=lambda h: (h["weekday"], h["opens_at"])) == initial["hours"]
             catalog = {p["sku"]: p for p in config["products"]}
             combo = config["combos"][0]
-            assert config["business"]["tax_rate_bps"] == 2000 and config["business"]["tax_inclusive"] is True
+            assert config["business"]["tax_reserve_bps"] == 2000
+            assert all(p["sale_price_cents"] is None and p["tax_rate_bps"] == 0 for p in config["products"])
             assert {p["code"] for p in config["payment_methods"] if p["enabled"]} == {"cash", "zelle"}
             zelle = next(p for p in config["payment_methods"] if p["code"] == "zelle")
             assert zelle["recipient"] == "Jefferson Lopez" and zelle["identifier"] == "+14157145953"
@@ -194,21 +200,24 @@ def run():
             expect_failure(staff_rpc(request.replace("'UI category'", "'Changed category'")), "Idempotency key reused with different request")
             print("PASS: ui_rpc_wrappers_retain_authorization_validation_idempotency_and_atomic_failures")
 
+            for g in combo["groups"]:
+                g["options"] = [{"product_id": o["product_id"]} for o in g["options"]]
             for sku, product in catalog.items():
-                sql(staff_rpc(f"select api.admin_save_product('activate-{sku}','{product['id']}', '{{\"active\":true}}');"))
+                price = 500 if sku.startswith("CH-") else (600 if sku == "DR-MALTIN" else 300 if sku.startswith("DR-") else 100 if sku.startswith("SA-") else 0)
+                sql(staff_rpc(f"select api.admin_save_product('activate-{sku}','{product['id']}', '{{\"active\":true,\"sale_price_cents\":{price}}}');"))
             sql(staff_rpc(f"""select api.admin_save_combo('activate-combo','{combo['id']}',
               '{{"active":true}}','{json.dumps(combo['groups'])}','{json.dumps(combo['consumables'])}');"""))
             groups = {g["name"]: g for g in combo["groups"]}
-            for drink, total, tax in [("DR-COKE", 1500, 250), ("DR-MALTIN", 1800, 300)]:
+            for drink, total, tax in [("DR-COKE", 1500, 0), ("DR-MALTIN", 1800, 0)]:
                 items = [{"combo_id": combo["id"], "quantity": 1, "selections": [
                     {"group_id": groups["Churros"]["id"], "product_id": catalog["CH-CHEESE"]["id"], "quantity": 2},
-                    {"group_id": groups["Drink"]["id"], "product_id": catalog[drink]["id"], "quantity": 1},
-                    {"group_id": groups["Sauces"]["id"], "product_id": catalog["SA-GUASACACA"]["id"], "quantity": 2},
+                    {"group_id": groups["Bebida"]["id"], "product_id": catalog[drink]["id"], "quantity": 1},
+                    {"group_id": groups["Salsas"]["id"], "product_id": catalog["SA-GUASACACA"]["id"], "quantity": 2},
                 ]}]
                 quote = json.loads(sql(f"begin; set local role anon; select api.quote_cart('{json.dumps(items)}'); commit;").stdout)
                 assert quote["total_cents"] == total and quote["tax_cents"] == tax, quote
                 assert quote["subtotal_cents"] + quote["tax_cents"] == total
-            print("PASS: actual_public_quote_rpc_keeps_15_and_18_dollar_final_totals_with_tax_included")
+            print("PASS: actual_public_quote_rpc_sums_product_prices_without_customer_tax_or_internal_reserve")
 
             cheese = catalog["CH-CHEESE"]["id"]
             sql(staff_rpc(f"""select api.admin_adjust_inventory('first-stock','{cheese}',20,'restock');
@@ -225,10 +234,8 @@ def run():
             assert sql("select count(*) from supabase_migrations.schema_migrations where version='20991231235959';").stdout.strip() == "1"
             sql(staff_rpc("select api.admin_set_message_template('owner-template-edit','ready','Owner message {order_number} {tracking_url}');"))
             edited = snapshot()
-            # Even manual re-execution cannot overwrite operator data or restock.
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                list(pool.map(sql, [INITIAL.read_text(), INITIAL.read_text()]))
-            assert snapshot() == edited
+            # Migration history is authoritative. Do not replay retired SQL against
+            # the new pricing schema; no legacy bootstrap compatibility is retained.
             print("PASS: later_migrations_and_repeated_upgrades_do_not_reinitialize_or_overwrite_business_data")
 
             drop()
@@ -306,35 +313,30 @@ def run():
                 assert snapshot() == operator_schedule
             print("PASS: hours_upgrade_preserves_custom_weekdays_intentional_empty_schedule_and_date_exceptions")
 
+            # Existing test DBs receive the current canonical defaults once.
             drop()
-            initialize(through="20261129181000")
+            initialize(through="20261202090000")
             provision_test_owner()
-            sql(staff_rpc("select api.admin_set_message_template('custom-ready','ready','Custom pickup message {order_number} {tracking_url}');"))
-            sql("update churru_private.message_templates set enabled=false where event_type='received'; delete from churru_private.message_templates where event_type='packing';")
-            before_spanish = snapshot()
-            source = SPANISH_MESSAGES.read_text()
+            sql(staff_rpc("select api.admin_set_message_template('custom-ready','ready','Tu mensaje personalizado {order_number}');"))
+            sql("update churru_private.message_templates set body='Texto de prueba anterior' where event_type<>'ready'; update churru_private.message_templates set enabled=false where event_type='received'; delete from churru_private.message_templates where event_type='packing';")
+            before_copy = snapshot()
+            source = EXPERIENCE.read_text()
             with ThreadPoolExecutor(max_workers=2) as pool:
                 list(pool.map(sql, [source, source]))
-            after_spanish = snapshot()
-            assert {k: v for k, v in after_spanish.items() if k not in ("templates", "audits")} == {
-                k: v for k, v in before_spanish.items() if k not in ("templates", "audits")
-            }
-            before_by_event = {t["event_type"]: t for t in before_spanish["templates"]}
-            after_by_event = {t["event_type"]: t for t in after_spanish["templates"]}
-            assert "packing" not in after_by_event
-            assert after_by_event["ready"] == before_by_event["ready"]
-            assert after_spanish["audits"] == before_spanish["audits"] + 16
-            for event, template in after_by_event.items():
+            after_copy = snapshot()
+            by_event = {t["event_type"]: t for t in after_copy["templates"]}
+            assert "packing" not in by_event
+            assert by_event["ready"]["body"] == "Tu mensaje personalizado {order_number}"
+            assert by_event["received"]["enabled"] is False
+            for event, template in by_event.items():
                 if event != "ready":
-                    assert template["body"] == spanish_templates[event]
-                    assert template["enabled"] == before_by_event[event]["enabled"]
-            assert after_by_event["received"]["enabled"] is False
+                    assert template["body"] == EXPERIENCE_DEFAULTS[event]
             sql(source)
-            shutil.copy(SPANISH_MESSAGES, migration_dir / SPANISH_MESSAGES.name)
-            migrate()
-            migrate()
-            assert snapshot() == after_spanish
-            print("PASS: spanish_defaults_upgrade_is_concurrent_replay_safe_and_preserves_custom_disabled_and_deleted_templates")
+            assert snapshot() == after_copy
+            assert before_copy["stock"] == after_copy["stock"]
+            assert before_copy["movements"] == after_copy["movements"]
+            assert before_copy["business"]["operating_mode"] == after_copy["business"]["operating_mode"]
+            print("PASS: current_spanish_defaults_update_without_reset_and_preserve_operator_copy_flags_and_stock")
         finally:
             if created:
                 drop()

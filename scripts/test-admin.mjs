@@ -1,3 +1,4 @@
+import { assertGuidedIssue } from "./assert-guided-issue.mjs";
 // Disposable browser test, launched only by run-admin-e2e.mjs.
 // The runner owns and removes the complete isolated Supabase stack and app copy.
 import { chromium, expect } from "@playwright/test";
@@ -293,11 +294,11 @@ async function assertToastAboveOverlay(page, overlay, message) {
 try {
   sql(`begin;
     insert into churru_private.categories(slug,name) values('browser-${suffix}','Browser fixture ${suffix}');
-    insert into churru_private.products(category_id,sku,name,sort_order)
-      select c.id,'BROWSER-${suffix}-'||n,'Browser product '||n||' ${suffix}',n-100
+    insert into churru_private.products(category_id,sku,name,sort_order,sale_price_cents)
+      select c.id,'BROWSER-${suffix}-'||n,'Browser product '||n||' ${suffix}',n-100,500
       from churru_private.categories c cross join generate_series(1,6) n where c.slug='browser-${suffix}';
     insert into churru_private.stock(product_id) select id from churru_private.products where sku like 'BROWSER-${suffix}-%';
-    insert into churru_private.combos(slug,name,base_price_cents) values('browser-${suffix}','Browser combo ${suffix}',1000);
+    insert into churru_private.combos(slug,name) values('browser-${suffix}','Browser combo ${suffix}');
     insert into churru_private.combo_groups(combo_id,name,quantity,sort_order)
       select id,'Browser group '||n,1,n from churru_private.combos cross join generate_series(1,2) n where slug='browser-${suffix}';
     insert into churru_private.combo_options(group_id,product_id)
@@ -740,6 +741,7 @@ try {
   await expect(cost).toHaveAttribute("step", "0.01");
   await expect(cost).toHaveAttribute("min", "0");
   await expect(cost).toHaveAttribute("placeholder", "0.00");
+  await dialog.getByLabel("Selling price (USD)", { exact: true }).fill("5.00");
   await cost.fill("1.001");
   await dialog.getByRole("button", { name: "Save changes" }).click();
   await expect(cost).toBeFocused();
@@ -1175,19 +1177,16 @@ try {
   await expect(groupEditor.getByRole("checkbox").first()).toBeChecked({
     checked: !wasChecked,
   });
-  const supplement = groupEditor
-    .getByLabel(/Supplement override.*\(USD\)/)
-    .first();
-  await supplement.fill("1.25");
   await groupEditor
     .getByRole("button", { name: "Save item", exact: true })
     .click();
   await comboParent
     .getByRole("button", { name: "Edit Unsaved group", exact: true })
     .click();
-  await expect(
-    groupEditor.getByLabel(/Supplement override.*\(USD\)/).first(),
-  ).toHaveValue("1.25");
+  await expect(groupEditor.getByRole("checkbox").first()).toBeChecked({
+    checked: !wasChecked,
+  });
+  await expect(groupEditor.getByLabel(/Supplement override/)).toHaveCount(0);
   await page.screenshot({ path: "/tmp/churru-admin-options.png" });
   await groupEditor
     .getByRole("button", { name: "Cancel", exact: true })
@@ -1207,7 +1206,9 @@ try {
   await dialog
     .getByLabel("URL slug", { exact: true })
     .fill("validation-" + suffix);
-  await dialog.getByLabel("Base price (USD)", { exact: true }).fill("10.00");
+  await expect(
+    dialog.getByLabel("Base price (USD)", { exact: true }),
+  ).toHaveCount(0);
   await dialog
     .getByRole("button", { name: "Add selection group", exact: true })
     .click();
@@ -1509,8 +1510,7 @@ try {
     p_patch: {
       operating_mode: "open",
       launch_ready: true,
-      tax_rate_bps: 0,
-      tax_inclusive: true,
+      tax_reserve_bps: 2000,
       max_wait_minutes: 480,
     },
   });
@@ -1552,6 +1552,7 @@ try {
   debugPage = policyPage;
   await login(policyPage, owner);
   await expect(policyPage).toHaveURL(/\/admin/);
+  await assertGuidedIssue(policyPage, ownerRpc, items, origin);
   await policyPage.goto(`${origin}/admin/orders/${paidOrder.order_id}`);
   await policyPage
     .getByRole("button", { name: "Cancel / mark not collected", exact: true })

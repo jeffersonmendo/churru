@@ -37,7 +37,7 @@ async function Content({ params }: { params: Promise<{ token: string }> }) {
     if (error.code === "P0002" || error.code === "P0001") notFound();
     throw new Error(t("orderTrackingIsTemporarilyUnavailable"));
   }
-  return <TrackingView order={record(data)} />;
+  return <TrackingView order={record(data)} initialNow={Date.now()} />;
 }
 export default function TrackingPage(props: {
   params: Promise<{ token: string }>;
@@ -45,8 +45,16 @@ export default function TrackingPage(props: {
   return (
     <Suspense
       fallback={
-        <div className="mx-auto max-w-2xl p-8">
-          <Skeleton className="h-96" />
+        <div
+          className="mx-auto flex w-full max-w-3xl flex-col gap-8 p-5 sm:p-8"
+          aria-busy="true"
+        >
+          <Skeleton className="h-12 w-36" />
+          <Skeleton className="h-20 w-64" />
+          <div className="flex flex-col gap-6">
+            <Skeleton className="h-[32rem]" />
+            <Skeleton className="h-96" />
+          </div>
         </div>
       }
     >

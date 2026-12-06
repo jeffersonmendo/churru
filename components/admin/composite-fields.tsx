@@ -23,7 +23,7 @@ import {
 import { FormField } from "./controls";
 import { ProductThumbnail } from "./product-thumbnail";
 import { RecordCollection } from "./record-collection";
-import { rows, text, number, dollars, type Row } from "@/lib/admin/format";
+import { rows, text, number, type Row } from "@/lib/admin/format";
 import type { FieldKind, Operation, Option } from "@/lib/admin/operations";
 
 function ProductOptions({
@@ -81,7 +81,6 @@ function ProductOptions({
         <ItemGroup>
           {filtered.map((p) => {
             const option = selected.find((o) => o.product_id === p.id);
-            const index = option ? selected.indexOf(option) : -1;
             const inputId = `${id}-${text(p.id)}`;
             return (
               <Item key={text(p.id)} variant="outline" size="sm">
@@ -92,10 +91,7 @@ function ProductOptions({
                     onCheckedChange={(checked) =>
                       onChange(
                         checked
-                          ? [
-                              ...(fixed ? [] : selected),
-                              { product_id: p.id, supplement_cents: null },
-                            ]
+                          ? [...(fixed ? [] : selected), { product_id: p.id }]
                           : selected.filter((o) => o.product_id !== p.id),
                       )
                     }
@@ -105,38 +101,6 @@ function ProductOptions({
                     {text(p.name)}
                   </FieldLabel>
                 </Field>
-                {option && (
-                  <div className="w-full pl-7">
-                    <FormField
-                      spec={{
-                        key: "supplement_cents",
-                        label: t("supplementOverrideForValueUsd", {
-                          v0: text(p.name),
-                        }),
-                        kind: "money",
-                        required: false,
-                      }}
-                      name={`${name}.${index}.supplement_cents`}
-                      error={errors[`${name}.${index}.supplement_cents`]}
-                      value={
-                        option.supplement_cents == null
-                          ? ""
-                          : typeof option.supplement_cents === "string"
-                            ? option.supplement_cents
-                            : dollars(option.supplement_cents)
-                      }
-                      onChange={(value) =>
-                        onChange(
-                          selected.map((o) =>
-                            o.product_id === p.id
-                              ? { ...o, supplement_cents: String(value) }
-                              : o,
-                          ),
-                        )
-                      }
-                    />
-                  </div>
-                )}
               </Item>
             );
           })}
@@ -145,7 +109,7 @@ function ProductOptions({
           <FieldDescription>{t("noProductsMatchYourSearch")}</FieldDescription>
         )}
         <FieldDescription>
-          {t("valueSelectedABlankSupplementUsesTheProductS", {
+          {t("selectedProductsDeterminePrice", {
             v0: selected.length,
           })}
         </FieldDescription>

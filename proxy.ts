@@ -6,11 +6,20 @@ import createMiddleware from "next-intl/middleware";
 import { routing } from "@/i18n/routing";
 
 const handleI18nRouting = createMiddleware(routing);
+const handleSpanishTracking = createMiddleware({
+  ...routing,
+  defaultLocale: "es",
+  localeDetection: false,
+  localeCookie: false,
+});
 
 export async function proxy(request: NextRequest) {
   const response = request.nextUrl.pathname.startsWith("/auth/")
     ? NextResponse.next({ request })
-    : handleI18nRouting(request);
+    : request.nextUrl.pathname.startsWith("/track/") &&
+        request.nextUrl.searchParams.get("lang") === "es"
+      ? handleSpanishTracking(request)
+      : handleI18nRouting(request);
   response.headers.set("Cache-Control", "private, no-store");
   if (!isSupabaseConfigured()) return response;
   const { url, key } = supabaseConfig();

@@ -64,6 +64,12 @@ export function parseMoney(value: string): number {
 export function dollars(value: unknown) {
   return (number(value) / 100).toFixed(2);
 }
+export function parseSignedMoney(value: string): number {
+  const trimmed = value.trim();
+  return (
+    parseMoney(trimmed.replace(/^-/, "")) * (trimmed.startsWith("-") ? -1 : 1)
+  );
+}
 export function csvCell(value: unknown) {
   let content =
     typeof value === "object" && value !== null

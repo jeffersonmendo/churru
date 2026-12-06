@@ -22,6 +22,8 @@ import {
 } from "@/lib/admin/format";
 import { FormField } from "./controls";
 import { CompositeFields } from "./composite-fields";
+import { ComboPriceAdjustment } from "./combo-price-adjustment";
+import { issuePreview } from "@/lib/order-issues";
 import { ImageUpload } from "./image-upload";
 import { uploadImage } from "@/lib/admin/upload-image";
 import {
@@ -168,6 +170,10 @@ function OperationForm({
     ),
   );
   const { money } = useAdminFormat();
+  const products = rows(configuration.products);
+  const [comboAdjustmentMode, setComboAdjustmentMode] = useState<
+    "percent" | "usd"
+  >((Number(initial.price_adjustment_cents) || 0) !== 0 ? "usd" : "percent");
   const [editingTransferAmount, setEditingTransferAmount] = useState(false);
   let transferAmount: number | undefined;
   try {
@@ -188,9 +194,12 @@ function OperationForm({
     toast.add({ type: "error", title: t("unableToSave"), description });
   const [warning, setWarning] = useState<Row[]>([]);
   const [confirm, setConfirm] = useState(false);
-  const fields = visibleFields(operation, initial).map(
-    (field) =>
-      spec.fields.find((localized) => localized.key === field.key) ?? field,
+  const fields = visibleFields(operation, { ...initial, ...values }).map(
+    (field) => ({
+      ...(spec.fields.find((localized) => localized.key === field.key) ??
+        field),
+      required: field.required,
+    }),
   );
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
@@ -216,6 +225,11 @@ function OperationForm({
   }, [errors, busy, validationAttempt]);
   const change = (field: string, value: unknown) => {
     const next = { ...values, [field]: value };
+    if (operation === "issue" && field === "p_kind") {
+      next.p_public_message = "";
+      next.p_received_cents = "";
+      setErrors({});
+    }
     setValues(next);
     setKey(crypto.randomUUID());
     // After a failed submission, keep the edited field's errors accurate while fixing it.
@@ -290,7 +304,6 @@ function OperationForm({
         onPendingChange(false);
       }
     });
-  const products = rows(configuration.products);
   return (
     <>
       <form
@@ -350,6 +363,48 @@ function OperationForm({
             )}
             <FieldGroup className="@md/field-group:grid @md/field-group:grid-cols-2">
               {fields.map((field) => {
+                if (
+                  operation === "combo" &&
+                  field.key === "price_adjustment_cents"
+                )
+                  return null;
+                if (
+                  operation === "combo" &&
+                  field.key === "price_adjustment_bps"
+                ) {
+                  const adjustmentField =
+                    comboAdjustmentMode === "usd"
+                      ? spec.fields.find(
+                          (f) => f.key === "price_adjustment_cents",
+                        )!
+                      : field;
+                  return (
+                    <ComboPriceAdjustment
+                      key={field.key}
+                      spec={adjustmentField}
+                      mode={comboAdjustmentMode}
+                      value={values[adjustmentField.key]}
+                      error={errors[adjustmentField.key]}
+                      onChange={(value) => change(adjustmentField.key, value)}
+                      onModeChange={(mode) => {
+                        if (mode === comboAdjustmentMode) return;
+                        setComboAdjustmentMode(mode);
+                        setValues((previous) => ({
+                          ...previous,
+                          price_adjustment_bps: "0.00",
+                          price_adjustment_cents: "0.00",
+                        }));
+                        setKey(crypto.randomUUID());
+                        setErrors((previous) => {
+                          const next = { ...previous };
+                          delete next.price_adjustment_bps;
+                          delete next.price_adjustment_cents;
+                          return next;
+                        });
+                      }}
+                    />
+                  );
+                }
                 if (
                   operation === "declareZelle" &&
                   field.key === "p_amount_cents" &&
@@ -445,6 +500,40 @@ function OperationForm({
                 );
               })}
             </FieldGroup>
+            {operation === "issue" &&
+            values.p_kind &&
+            values.p_kind !== "other" ? (
+              <Field>
+                <FieldLabel>{copy("Message to the customer")}</FieldLabel>
+                <output
+                  className="whitespace-pre-wrap text-sm"
+                  aria-live="polite"
+                >
+                  {issuePreview(
+                    String(values.p_kind),
+                    initial.order_number,
+                    Number(initial.total_cents) || 0,
+                    (() => {
+                      try {
+                        return parseMoney(
+                          String(values.p_received_cents ?? ""),
+                        );
+                      } catch {
+                        return undefined;
+                      }
+                    })(),
+                  ) ||
+                    copy(
+                      "Enter the received amount to preview the instructions.",
+                    )}
+                </output>
+                <FieldDescription>
+                  {copy(
+                    "Sending this report requests the correction automatically. The customer's response appears on the order.",
+                  )}
+                </FieldDescription>
+              </Field>
+            ) : null}
             {warning.length > 0 && (
               <Alert>
                 <AlertTitle>{t("potentialMatchingTransfers")}</AlertTitle>
@@ -488,7 +577,11 @@ function OperationForm({
                 aria-hidden="true"
               />
             )}
-            {busy ? t("saving") : t("saveChanges")}
+            {busy
+              ? t("saving")
+              : operation === "issue"
+                ? copy("Send report")
+                : t("saveChanges")}
           </Button>
         </FormOverlayFooter>
       </form>

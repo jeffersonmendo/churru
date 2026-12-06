@@ -295,6 +295,14 @@ function Reports({ data }: { data: AdminData }) {
       metric: t("estimatedNetProfit"),
       value: number(r.net_profit_estimate_cents),
     },
+    {
+      metric: t("estimatedTaxReserve"),
+      value: number(r.tax_reserve_estimate_cents),
+    },
+    {
+      metric: t("availableAfterReserve"),
+      value: number(r.available_after_reserve_cents),
+    },
     { metric: t("actualFundsReceived"), value: number(r.cash_received_cents) },
     { metric: t("refundsPaid"), value: number(r.refunds_paid_cents) },
     { metric: t("taxOnDeliveredSales"), value: number(r.tax_on_sales_cents) },

@@ -47,10 +47,7 @@ export function ServiceView({ data }: { data: AdminData }) {
               operation="business"
               initial={{
                 ...business,
-                tax_rate_bps:
-                  business.tax_rate_bps === null
-                    ? ""
-                    : dollars(business.tax_rate_bps),
+                tax_reserve_bps: dollars(business.tax_reserve_bps),
               }}
               label={t("manageService")}
             />

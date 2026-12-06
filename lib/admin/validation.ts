@@ -1,6 +1,6 @@
 import { originalCopy, type Copy } from "@/i18n/copy";
 import { z } from "zod";
-import { parseMoney, californiaTimeToISO } from "./format";
+import { parseMoney, parseSignedMoney, californiaTimeToISO } from "./format";
 import { operationSpec, type Operation, type FieldSpec } from "./operations";
 const integer = (min = -2147483647, max = 2147483647) =>
   z
@@ -25,16 +25,59 @@ const cents = z
       return z.NEVER;
     }
   });
-const option = z.object({
-  product_id: z.guid("Choose a valid record."),
-  supplement_cents: z.preprocess(
-    (v) => (v === "" ? null : v),
-    z
-      .union([z.number().int().min(0), cents])
-      .nullable()
-      .optional(),
-  ),
-});
+const signedCents = z
+  .union([z.string(), z.number().transform(String)])
+  .transform((value, ctx) => {
+    try {
+      return parseSignedMoney(value);
+    } catch {
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "Enter a dollar amount with at most two decimal places, such as -2.00 or 2.00.",
+      });
+      return z.NEVER;
+    }
+  });
+// Product sales-tax rates need thousandths of a percent (e.g. 9.875%).
+// Store fractional basis points without binary multiplication artifacts.
+const productTaxRate = z
+  .union([z.string(), z.number().transform(String)])
+  .transform((value, ctx) => {
+    const match = /^(\d{1,3})(?:\.(\d{1,3}))?$/.exec(value.trim());
+    if (!match) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Enter a percentage with at most three decimal places.",
+      });
+      return z.NEVER;
+    }
+    return (
+      (Number(match[1]) * 1000 + Number((match[2] ?? "").padEnd(3, "0"))) / 10
+    );
+  })
+  .pipe(z.number().min(0).max(10000));
+const comboAdjustment = z
+  .union([z.string(), z.number().transform(String)])
+  .transform((value, ctx) => {
+    const trimmed = value.trim();
+    try {
+      return parseSignedMoney(trimmed);
+    } catch {
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "Enter a percentage between -100 and 100 with at most two decimal places.",
+      });
+      return z.NEVER;
+    }
+  })
+  .pipe(z.number().int().min(-10000).max(10000));
+const option = z
+  .object({
+    product_id: z.guid("Choose a valid record."),
+  })
+  .strict();
 const group = z
   .object({
     id: z.guid("Choose a valid record.").nullish(),
@@ -81,10 +124,17 @@ function fieldSchema(field: FieldSpec): z.ZodType {
       schema = integer(field.min, field.max);
       break;
     case "money":
-      schema = cents.pipe(z.number().min(field.min ?? 0));
+      schema = ((field.min ?? 0) < 0 ? signedCents : cents).pipe(
+        z.number().min(field.min ?? 0),
+      );
       break;
     case "percent":
-      schema = cents.pipe(z.number().min(0).max(10000));
+      schema =
+        field.key === "tax_rate_bps"
+          ? productTaxRate
+          : field.key === "price_adjustment_bps"
+            ? comboAdjustment
+            : cents.pipe(z.number().min(0).max(10000));
       break;
     case "boolean":
       schema = z.boolean();
@@ -226,11 +276,44 @@ export function validateCompositeRecord(
 export function validateOperation(name: Operation, input: unknown) {
   const shape: Record<string, z.ZodType> = {};
   for (const field of operationSpec(name).fields)
-    shape[field.key] = fieldSchema(field);
+    shape[field.key] =
+      name === "combo" && field.key === "price_adjustment_cents"
+        ? fieldSchema(field).optional().default(0)
+        : fieldSchema(field);
   return z
     .object(shape)
     .strict()
     .superRefine((data, ctx) => {
+      if (name === "issue") {
+        if (
+          data.p_kind === "other" &&
+          !String(data.p_public_message ?? "").trim()
+        )
+          ctx.addIssue({
+            code: "custom",
+            path: ["p_public_message"],
+            message: "Enter the customer's next step.",
+          });
+        if (
+          ["underpayment", "overpayment"].includes(String(data.p_kind)) &&
+          data.p_received_cents == null
+        )
+          ctx.addIssue({
+            code: "custom",
+            path: ["p_received_cents"],
+            message: "Enter the amount actually received.",
+          });
+      }
+      if (
+        name === "combo" &&
+        data.price_adjustment_bps !== 0 &&
+        data.price_adjustment_cents !== 0
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["price_adjustment_cents"],
+          message: "Choose dollars or percentage, not both.",
+        });
       if (
         ((name === "refund" && data.p_policy_exception === true) ||
           ((name === "cancel" ||
@@ -288,11 +371,19 @@ export function operationErrors(
       message = copy("Enter a value.");
     if (issue.code === "too_small" && issue.origin === "number")
       message = copy("Enter a value of at least {v0}.", {
-        v0: String(issue.minimum),
+        v0: String(
+          field?.kind === "percent"
+            ? Number(issue.minimum) / 100
+            : issue.minimum,
+        ),
       });
     if (issue.code === "too_big")
       message = copy("Use no more than {v0}{v1}.", {
-        v0: String(issue.maximum),
+        v0: String(
+          field?.kind === "percent"
+            ? Number(issue.maximum) / 100
+            : issue.maximum,
+        ),
         v1: issue.origin === "string" ? copy(" characters") : "",
       });
     errors[key] = `${label}: ${row}${nested ? `${nested}: ` : ""}${message}`;
@@ -369,6 +460,15 @@ export function rpcArguments(
     for (const k of ["p_recipient", "p_identifier", "p_instructions"])
       args[k] = data[k] ?? "";
   if (name === "purchase") args.p_supplier = data.p_supplier ?? null;
+  if (name === "issue") {
+    args.p_public_message =
+      data.p_kind === "other" ? data.p_public_message : undefined;
+    args.p_received_cents = ["underpayment", "overpayment"].includes(
+      String(data.p_kind),
+    )
+      ? data.p_received_cents
+      : undefined;
+  }
   if (name === "customer") args.p_name = data.p_name ?? "";
   return args;
 }

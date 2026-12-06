@@ -1,0 +1,1056 @@
+// Local, disposable PostgreSQL only. Never reset or populate the working DB.
+import { before, after, test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync, readdirSync } from "node:fs";
+import { randomBytes, randomUUID } from "node:crypto";
+import { resolve } from "node:path";
+import { processMessage } from "../bot/service";
+import { deliverNotifications } from "../bot/notifications";
+import { issuePreview } from "../lib/order-issues";
+import {
+  RpcError,
+  json,
+  type Backend,
+  type Inbound,
+  type Item,
+  type Order,
+  type Reply,
+  type Snapshot,
+} from "../bot/types";
+
+const root = resolve(import.meta.dirname, "..");
+const container = "supabase_db_churru";
+const database = `churru_bot_${randomBytes(6).toString("hex")}`;
+let created = false;
+function sql(statement: string, db = database) {
+  return execFileSync(
+    "docker",
+    [
+      "exec",
+      "-i",
+      container,
+      "psql",
+      "-X",
+      "-U",
+      "postgres",
+      "-d",
+      db,
+      "-v",
+      "ON_ERROR_STOP=1",
+      "-Atq",
+    ],
+    {
+      input: `\\set VERBOSITY verbose\nset client_min_messages=error;\nset time zone 'America/Los_Angeles';\n${statement}`,
+      encoding: "utf8",
+      stdio: ["pipe", "pipe", "pipe"],
+      timeout: 90_000,
+    },
+  ).trim();
+}
+const literal = (value: unknown) =>
+  value === null
+    ? "NULL"
+    : `'${String(typeof value === "object" ? JSON.stringify(value) : value).replace(/'/g, "''")}'`;
+const backend: Backend = {
+  async rpc(name, args) {
+    const params = Object.entries(args ?? {})
+      .map(([key, value]) => `${key} => ${literal(value)}`)
+      .join(",");
+    try {
+      return JSON.parse(
+        sql(
+          `set role service_role; set request.jwt.claims='{"role":"service_role"}'; select api.${name}(${params});`,
+        ),
+      );
+    } catch (error) {
+      const stderr = String((error as { stderr?: Buffer }).stderr ?? "");
+      const match = stderr.match(/ERROR:\s+([A-Z0-9]{5}):\s+([^\n]+)/);
+      if (match) throw new RpcError(match[1], match[2]);
+      throw error;
+    }
+  },
+};
+const snapshot = async (phone: string) =>
+  (await backend.rpc("bot_customer_context", {
+    p_phone: phone,
+  })) as unknown as Snapshot;
+const message = (phone: string, text: string, action = false): Inbound => ({
+  id: `integration:${randomUUID()}`,
+  phone,
+  timestamp: new Date().toISOString(),
+  text,
+  action,
+});
+const send = (phone: string, text: string) =>
+  processMessage(backend, message(phone, text));
+function staffRpc(name: string, args: Record<string, unknown>) {
+  const params = Object.entries(args)
+    .map(([key, value]) => `${key} => ${literal(value)}`)
+    .join(",");
+  return JSON.parse(
+    sql(
+      `set role authenticated; set request.jwt.claims='{"role":"authenticated","sub":"a0000000-0000-0000-0000-000000000001"}'; select api.${name}(${params});`,
+    ),
+  );
+}
+const reportIssue = (
+  order: Order,
+  kind: string,
+  extra: Record<string, unknown> = {},
+) =>
+  staffRpc("admin_report_issue", {
+    p_key: `report:${randomUUID()}`,
+    p_order: order.id,
+    p_kind: kind,
+    ...extra,
+  });
+async function flushNotifications() {
+  const sent: { phone: string; reply: Reply }[] = [];
+  for (let i = 0; i < 100; i++) {
+    if (
+      !(await deliverNotifications(
+        backend,
+        async (phone, reply) => {
+          sent.push({ phone, reply });
+          return `test-provider:${randomUUID()}`;
+        },
+        "https://churru.example.test",
+      ))
+    )
+      break;
+  }
+  return sent;
+}
+async function choice(phone: string, prefix: string) {
+  const current = await snapshot(phone);
+  const option = current.session.context.prompt?.choices?.find((c) =>
+    c.value.startsWith(prefix),
+  );
+  assert.ok(
+    option,
+    `Missing choice ${prefix} in ${current.session.state}: ${current.session.context.prompt?.text}`,
+  );
+  return processMessage(backend, message(phone, option.id, true));
+}
+function cartItems(quantity = 1): Item[] {
+  return [
+    {
+      combo_id: "30000000-0000-0000-0000-000000000001",
+      quantity,
+      selections: [
+        {
+          group_id: "40000000-0000-0000-0000-000000000001",
+          product_id: "20000000-0000-0000-0000-000000000001",
+          quantity: 2,
+        },
+        {
+          group_id: "40000000-0000-0000-0000-000000000002",
+          product_id: "20000000-0000-0000-0000-000000000004",
+          quantity: 1,
+        },
+        {
+          group_id: "40000000-0000-0000-0000-000000000003",
+          product_id: "20000000-0000-0000-0000-000000000099",
+          quantity: 2,
+        },
+      ],
+    },
+  ];
+}
+async function build(phone: string, method: string) {
+  await send(phone, "PEDIDO");
+  await choice(phone, "combo:");
+  for (let i = 0; i < 5; i++) await choice(phone, "product:");
+  await choice(phone, "checkout");
+  await choice(phone, `method:${method}`);
+  return (await snapshot(phone)).orders[0];
+}
+async function declaredZelle(phone: string) {
+  await send(phone, "INICIO");
+  const quote = (await backend.rpc("quote_cart", {
+    p_items: json(cartItems()),
+  })) as { fingerprint: string };
+  const created = (await backend.rpc("bot_create_order", {
+    p_key: randomUUID(),
+    p_phone: phone,
+    p_items: json(cartItems()),
+    p_quote_fingerprint: quote.fingerprint,
+    p_payment_method: "zelle",
+    p_tracking_token: randomBytes(32).toString("base64url"),
+  })) as { order_id: string };
+  await backend.rpc("bot_declare_zelle", {
+    p_key: randomUUID(),
+    p_phone: phone,
+    p_order: created.order_id,
+    p_payer_name: `Guided Payer ${phone}`,
+    p_amount_cents: 1500,
+  });
+  return (await snapshot(phone)).orders[0];
+}
+before(
+  () => {
+    sql(`create database "${database}" template template0;`, "postgres");
+    created = true;
+    sql(
+      "create schema auth; create table auth.users(id uuid primary key,email text); create schema extensions;",
+    );
+    for (const file of readdirSync(
+      resolve(root, "supabase/migrations"),
+    ).sort()) {
+      if (
+        !file.endsWith(".sql") ||
+        /_(scheduler|product_images|brand_images|staff_realtime)\.sql$/.test(
+          file,
+        )
+      )
+        continue;
+      sql(readFileSync(resolve(root, "supabase/migrations", file), "utf8"));
+    }
+    const fixtures = resolve(root, "supabase/tests/fixtures");
+    sql(
+      readFileSync(resolve(fixtures, "backend.inc"), "utf8").replace(
+        "\\ir catalog.inc",
+        readFileSync(resolve(fixtures, "catalog.inc"), "utf8"),
+      ),
+    );
+  },
+  { timeout: 120_000 },
+);
+after(() => {
+  if (created) sql(`drop database "${database}" with (force);`, "postgres");
+});
+
+test("real quote includes idle-kitchen preparation, scales with cart size and keeps prices/cost privacy", async () => {
+  const one = literal(cartItems());
+  const full = literal(cartItems(4));
+  const large = literal(cartItems(5));
+  const result = JSON.parse(
+    sql(`select jsonb_build_object(
+    'queue_seconds',extract(epoch from (churru_private.estimate_ready()-now())),
+    'one_seconds',extract(epoch from ((api.quote_cart(${one})->>'estimated_ready_at')::timestamptz-now())),
+    'full_seconds',extract(epoch from ((api.quote_cart(${full})->>'estimated_ready_at')::timestamptz-now())),
+    'large_seconds',extract(epoch from ((api.quote_cart(${large})->>'estimated_ready_at')::timestamptz-now())),
+    'fingerprint_unchanged',api.quote_cart(${one})->>'fingerprint'=churru_private.build_quote(${one})->>'fingerprint',
+    'private_cost_exposed',api.quote_cart(${one})::text ~ 'cost_cents|components'
+  );`),
+  );
+  assert.equal(result.queue_seconds, 60);
+  assert.equal(result.one_seconds, 420);
+  assert.equal(result.full_seconds, 420);
+  assert.equal(result.large_seconds, 780);
+  assert.equal(result.fingerprint_unchanged, true);
+  assert.equal(result.private_cost_exposed, false);
+  assert.equal(sql("select count(*) from churru_private.orders;"), "0");
+  assert.equal(sql("select sum(reserved) from churru_private.stock;"), "0");
+});
+
+test("real RPC flow: cash acceptance, kitchen progression, pickup and tracking", async () => {
+  const phone = "+15550000801";
+  const order = await build(phone, "cash");
+  assert.equal(order.status, "awaiting_payment");
+  assert.equal(order.total_cents, 1500);
+  assert.ok(order.tracking_token);
+  assert.equal(
+    sql(
+      `select reserved from churru_private.stock where product_id='20000000-0000-0000-0000-000000000001';`,
+    ),
+    "2",
+  );
+  await choice(phone, "cash_confirm");
+  assert.equal((await snapshot(phone)).orders[0].kitchen_status, "queued");
+  assert.equal(
+    sql(
+      `select committed from churru_private.stock where product_id='20000000-0000-0000-0000-000000000001';`,
+    ),
+    "2",
+  );
+  sql(`set role authenticated; set request.jwt.claims='{"role":"authenticated","sub":"a0000000-0000-0000-0000-000000000001"}';
+    select api.admin_advance_order('integration-prepare-001',${literal(order.id)},'preparing');
+    select api.admin_advance_order('integration-packing-001',${literal(order.id)},'packing');
+    select api.admin_advance_order('integration-ready-001',${literal(order.id)},'ready');`);
+  await send(phone, "PEDIDOS");
+  const state = await snapshot(phone);
+  assert.match(state.session.context.prompt!.text, /Listo/);
+  assert.equal(
+    state.session.context.prompt!.text.includes(order.tracking_token!),
+    false,
+  );
+  await choice(phone, "arrive");
+  await send(phone, "Blue Toyota Corolla");
+  assert.equal(
+    sql(
+      `select vehicle_description from churru_private.orders where id=${literal(order.id)};`,
+    ),
+    "Blue Toyota Corolla",
+  );
+});
+
+test("real RPC flow: Zelle never verifies bank funds; pending payer survives session reset", async () => {
+  const phone = "+15550000802";
+  const order = await build(phone, "zelle");
+  await choice(phone, "paid");
+  await send(phone, "Jane Test");
+  let current = await snapshot(phone);
+  assert.equal(current.orders[0].status, "payment_review");
+  assert.ok(current.orders[0].pending_declaration_id);
+  assert.equal(
+    sql(
+      `select count(*) from churru_private.payment_receipts where order_id=${literal(order.id)};`,
+    ),
+    "0",
+  );
+  sql(
+    `update churru_private.bot_sessions set context='{}',state='welcome' where customer_id=(select id from churru_private.customers where whatsapp_phone=${literal(phone)});`,
+  );
+  await send(phone, "PEDIDOS");
+  await choice(phone, "correct");
+  await send(phone, "Correct Test Payer");
+  current = await snapshot(phone);
+  assert.equal(
+    sql(
+      `select payer_name from churru_private.payment_declarations where id=${literal(current.orders[0].pending_declaration_id)};`,
+    ),
+    "Correct Test Payer",
+  );
+  assert.equal(current.customer.last_verified_payer, null);
+  assert.equal(current.orders[0].tracking_token, order.tracking_token);
+});
+
+test("real RPC flow: web handoff retains bag and requires current price approval", async () => {
+  const phone = "+15550000803";
+  const token = randomBytes(32).toString("base64url");
+  const items = cartItems();
+  await backend.rpc("create_cart", { p_token: token, p_items: json(items) });
+  await send(phone, `CHURRU:${token}`);
+  assert.equal((await snapshot(phone)).session.state, "review");
+  await choice(phone, "checkout");
+  sql(
+    "update churru_private.products set sale_price_cents=600 where sku='DR-COKE';",
+  );
+  const rejected = await choice(phone, "method:cash");
+  assert.match(rejected[0].text, /aprobar un nuevo total/);
+  assert.equal((await snapshot(phone)).orders.length, 0);
+  await send(phone, "RETOMAR");
+  await choice(phone, "checkout");
+  await choice(phone, "method:cash");
+  const createdOrder = (await snapshot(phone)).orders[0];
+  assert.equal(createdOrder.total_cents, 1600);
+  assert.equal(
+    sql(
+      `select source from churru_private.orders where id=${literal(createdOrder.id)};`,
+    ),
+    "web",
+  );
+  sql(
+    "update churru_private.products set sale_price_cents=500 where sku='DR-COKE';",
+  );
+});
+
+test("real worker renders notifications and records provider IDs without contacting WhatsApp", async () => {
+  const sent: Reply[] = [];
+  for (let i = 0; i < 30; i++) {
+    const count = await deliverNotifications(
+      backend,
+      async (_, reply) => {
+        sent.push(reply);
+        return `test-provider:${randomUUID()}`;
+      },
+      "http://localhost:3000",
+    );
+    if (!count) break;
+  }
+  assert.equal(sent.length, 1);
+  assert.ok(sent.every((reply) => !reply.text.includes("/track/")));
+  assert.ok(sent.every((reply) => reply.urlButton?.url.includes("/track/")));
+  assert.ok(sent.every((reply) => reply.urlButton?.url.endsWith("?lang=es")));
+  assert.ok(
+    sent.every(
+      (reply) => !reply.choices?.some((c) => c.id.startsWith("arrive:")),
+    ),
+  );
+  assert.equal(
+    sql(
+      "select count(*) from churru_private.notification_outbox where status='sent';",
+    ),
+    String(sent.length),
+  );
+  assert.equal(
+    sql(
+      "select count(*) from churru_private.notification_outbox where status='uncertain';",
+    ),
+    "0",
+  );
+});
+
+test("bot context capability is backend-only and cannot expose another customer's tokens", async () => {
+  assert.throws(
+    () =>
+      sql(
+        "set role anon; set request.jwt.claims='{}'; select api.bot_customer_context('+15550000801');",
+      ),
+    /Command failed/,
+  );
+  const a = await snapshot("+15550000801"),
+    b = await snapshot("+15550000802");
+  assert.notEqual(a.orders[0].tracking_token, b.orders[0].tracking_token);
+  assert.equal(
+    a.orders.some((o: Order) => o.id === b.orders[0].id),
+    false,
+  );
+  sql(
+    `update churru_private.tracking_tokens set revoked_at=now() where order_id=${literal(a.orders[0].id)};`,
+  );
+  assert.equal((await snapshot("+15550000801")).orders[0].tracking_token, null);
+});
+
+test("verified Zelle acceptance emits one notification, not payment plus acceptance duplicates", async () => {
+  const phone = "+15550000802";
+  const order = (await snapshot(phone)).orders[0];
+  assert.equal(order.status, "payment_review");
+  sql(`set role authenticated; set request.jwt.claims='{"role":"authenticated","sub":"a0000000-0000-0000-0000-000000000001"}';
+    select api.admin_record_payment('integration-verify-zelle',${literal(order.id)},${order.total_cents},${literal(order.pending_declaration_id)},'Correct Test Payer',current_date);`);
+  const current = (await snapshot(phone)).orders[0];
+  assert.equal(current.kitchen_status, "queued");
+  assert.equal(
+    sql(
+      `select extract(epoch from ((api.quote_cart(${literal(cartItems(4))})->>'estimated_ready_at')::timestamptz-now()));`,
+    ),
+    "780.000000",
+  );
+  assert.equal(current.payment_status, "paid");
+  assert.equal(
+    sql(
+      `select count(*) from churru_private.order_events where order_id=${literal(order.id)} and event_type in ('confirmed','payment_verified');`,
+    ),
+    "2",
+  );
+  assert.equal(
+    sql(
+      `select status from churru_private.notification_outbox ob join churru_private.order_events e on e.id=ob.event_id where ob.order_id=${literal(order.id)} and e.event_type='payment_verified';`,
+    ),
+    "skipped",
+  );
+  const sent: Reply[] = [];
+  await deliverNotifications(
+    backend,
+    async (_, reply) => {
+      sent.push(reply);
+      return `test-provider:${randomUUID()}`;
+    },
+    "https://example.ts.net",
+  );
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /Zelle verificado/);
+  assert.equal(sent[0].urlButton?.title, "Ver mi pedido");
+  assert.ok(sent[0].urlButton?.url.includes(order.tracking_token!));
+  assert.doesNotMatch(sent[0].text, /\/track\//);
+});
+
+test("arrival RPC is idempotent across distinct clicks and does not overwrite the vehicle", async () => {
+  const phone = "+15550000801";
+  const order = (await snapshot(phone)).orders[0];
+  const count = sql(
+    `select count(*) from churru_private.order_events where order_id=${literal(order.id)} and event_type='customer_arrived';`,
+  );
+  await backend.rpc("bot_arrive", {
+    p_key: "integration-arrival-second",
+    p_phone: phone,
+    p_order: order.id,
+    p_vehicle: "Otro vehículo",
+  });
+  assert.equal(
+    sql(
+      `select vehicle_description from churru_private.orders where id=${literal(order.id)};`,
+    ),
+    "Blue Toyota Corolla",
+  );
+  assert.equal(
+    sql(
+      `select count(*) from churru_private.order_events where order_id=${literal(order.id)} and event_type='customer_arrived';`,
+    ),
+    count,
+  );
+});
+
+test("shared checkout still blocks a blocked customer without reserving stock", async () => {
+  const phone = "+15550000804";
+  await send(phone, "INICIO");
+  sql(
+    `update churru_private.customers set blocked=true where whatsapp_phone=${literal(phone)};`,
+  );
+  const quote = (await backend.rpc("quote_cart", {
+    p_items: json(cartItems()),
+  })) as { fingerprint: string };
+  const reserved = sql("select sum(reserved) from churru_private.stock;");
+  await assert.rejects(
+    backend.rpc("bot_create_order", {
+      p_key: "integration-blocked-customer",
+      p_phone: phone,
+      p_items: json(cartItems()),
+      p_quote_fingerprint: quote.fingerprint,
+      p_payment_method: "cash",
+      p_tracking_token: randomBytes(32).toString("base64url"),
+      p_source: "whatsapp",
+    }),
+    (error: unknown) =>
+      error instanceof RpcError && error.message === "Customer is blocked",
+  );
+  assert.equal((await snapshot(phone)).orders.length, 0);
+  assert.equal(
+    sql("select sum(reserved) from churru_private.stock;"),
+    reserved,
+  );
+});
+
+test("WhatsApp discloses option prices before selection and keeps accepted receipts concise", async () => {
+  const phone = "+15550000805";
+  await send(phone, "PEDIDO");
+  await choice(phone, "combo:");
+  await choice(phone, "product:20000000-0000-0000-0000-000000000001");
+  await choice(phone, "product:20000000-0000-0000-0000-000000000001");
+  const drinkPrompt = (await snapshot(phone)).session.context.prompt!.text;
+  assert.match(drinkPrompt, /Maltín Polar — \$8\.00/);
+  assert.ok(
+    (await snapshot(phone)).session.context.prompt!.choices?.every(
+      (c) => !c.title.includes("$"),
+    ),
+  );
+  await choice(phone, "product:20000000-0000-0000-0000-000000000007");
+  await choice(phone, "product:20000000-0000-0000-0000-000000000099");
+  await choice(phone, "product:20000000-0000-0000-0000-000000000099");
+  const review = (await snapshot(phone)).session.context.prompt!.text;
+  assert.match(review, /• 2 × Churro de queso/);
+  assert.match(review, /• Maltín Polar/);
+  assert.doesNotMatch(review, /c\/u|\/unidad| = |\*1\. 1 ×/);
+  assert.match(review, /Total: \$18\.00/);
+  assert.doesNotMatch(review, /unit_cost|cost_cents|tax_reserve/);
+  await choice(phone, "checkout");
+  await choice(phone, "method:cash");
+  const current = await snapshot(phone);
+  assert.equal(
+    current.orders[0].items?.[0].selections[1].unit_total_cents,
+    800,
+  );
+  await send(phone, "PEDIDOS");
+  const receipt = (await snapshot(phone)).session.context.prompt!.text;
+  assert.match(receipt, /• Maltín Polar/);
+  assert.match(receipt, /\$18\.00/);
+  assert.doesNotMatch(receipt, /c\/u|\/unidad| = /);
+});
+
+test("guided reports render specific instructions, accept direct payer corrections and keep internal notes private", async () => {
+  const phone = "+15550000806";
+  const order = await declaredZelle(phone);
+  for (const kind of [
+    "payer_request",
+    "payer_mismatch",
+    "payment_missing",
+    "possible_duplicate",
+    "late_payment",
+    "review_overdue",
+  ]) {
+    const report = reportIssue(order, kind, {
+      p_internal_note: "STAFF-ONLY-SECRET",
+      p_public_message: "Ignored standard-report override",
+    });
+    assert.equal(
+      report.message,
+      issuePreview(kind, order.order_number, order.total_cents),
+    );
+    const delivered = await flushNotifications();
+    const notice = delivered.find(
+      (s) => s.phone === phone && s.reply.text === report.message,
+    )?.reply;
+    assert.ok(notice, kind);
+    assert.doesNotMatch(
+      notice.text,
+      /STAFF-ONLY|Ignored standard|El equipo revisará la incidencia/,
+    );
+    if (kind === "payer_request") {
+      assert.ok(
+        notice.choices?.some((c) => c.id === `issue:${report.issue_id}`),
+      );
+      const [answer] = await send(phone, "Jane Corrected");
+      assert.match(answer.text, /Registramos la información/);
+      const admin = staffRpc("admin_get_order", { p_order: order.id });
+      assert.equal(
+        admin.issues.find((i: { id: string }) => i.id === report.issue_id)
+          .customer_response,
+        "Jane Corrected",
+      );
+      assert.equal(
+        admin.declarations.find(
+          (d: { status: string }) => d.status === "pending",
+        ).payer_name,
+        "Jane Corrected",
+      );
+      assert.equal(admin.receipts.length, 0);
+      await assert.rejects(
+        backend.rpc("bot_respond_issue", {
+          p_key: randomUUID(),
+          p_phone: "+15550000801",
+          p_issue: report.issue_id,
+          p_response: "Foreign Payer",
+        }),
+        /Issue unavailable/,
+      );
+    }
+    staffRpc("admin_resolve_issue", {
+      p_key: randomUUID(),
+      p_issue: report.issue_id,
+      p_resolution: "Test report reviewed",
+    });
+  }
+});
+
+test("partial-payment reporting records only verified funds and declares the exact remaining supplement without auto-verification", async () => {
+  const phone = "+15550000806";
+  const order = (await snapshot(phone)).orders[0];
+  const args = {
+    p_key: randomUUID(),
+    p_order: order.id,
+    p_kind: "underpayment",
+    p_received_cents: 1200,
+  };
+  const report = staffRpc("admin_report_issue", args);
+  assert.deepEqual(staffRpc("admin_report_issue", args), report);
+  assert.equal(
+    report.message,
+    issuePreview("underpayment", order.order_number, 1500, 1200),
+  );
+  let admin = staffRpc("admin_get_order", { p_order: order.id });
+  assert.equal(admin.received_cents, 1200);
+  assert.equal(admin.balance_due_cents, 300);
+  assert.equal(admin.receipts.length, 1);
+  assert.equal(admin.status, "payment_review");
+  const notice = (await flushNotifications()).find(
+    (s) => s.phone === phone && s.reply.text === report.message,
+  )!.reply;
+  const paid = notice.choices!.find((c) => c.id.startsWith("issue_paid:"))!;
+  const [response] = await processMessage(
+    backend,
+    message(phone, paid.id, true),
+  );
+  assert.match(response.text, /debe verificar/);
+  admin = staffRpc("admin_get_order", { p_order: order.id });
+  assert.equal(admin.received_cents, 1200);
+  const supplement = admin.declarations.find(
+    (d: { status: string }) => d.status === "pending",
+  );
+  assert.equal(supplement.amount_cents, 300);
+  await processMessage(backend, message(phone, paid.id, true));
+  assert.equal(
+    staffRpc("admin_get_order", { p_order: order.id }).declarations.length,
+    admin.declarations.length,
+  );
+  staffRpc("admin_record_payment", {
+    p_key: randomUUID(),
+    p_order: order.id,
+    p_amount_cents: 300,
+    p_declaration: supplement.id,
+    p_payer_name: supplement.payer_name,
+    p_bank_date: sql(
+      "select (now() at time zone 'America/Los_Angeles')::date;",
+    ),
+  });
+  admin = staffRpc("admin_get_order", { p_order: order.id });
+  assert.equal(admin.status, "confirmed");
+  assert.equal(admin.received_cents, 1500);
+  assert.equal(admin.balance_due_cents, 0);
+  assert.ok(
+    admin.issues
+      .filter((i: { kind: string }) => i.kind === "underpayment")
+      .every((i: { resolved_at: string }) => i.resolved_at),
+  );
+});
+
+test("vehicle correction reports update the active pickup and expose the customer's response to staff", async () => {
+  const phone = "+15550000801";
+  const order = (await snapshot(phone)).orders[0];
+  for (const [kind, response] of [
+    ["vehicle_color", "Blanco"],
+    ["vehicle_model", "Toyota Corolla"],
+    ["vehicle_details", "Toyota Corolla blanco"],
+  ]) {
+    const report = reportIssue(order, kind);
+    assert.equal(
+      report.message,
+      issuePreview(kind, order.order_number, order.total_cents),
+    );
+    await processMessage(
+      backend,
+      message(phone, `issue:${report.issue_id}`, true),
+    );
+    await send(phone, response);
+    const admin = staffRpc("admin_get_order", { p_order: order.id });
+    assert.ok(admin.vehicle_description.includes(response));
+    assert.equal(
+      admin.issues.find((i: { id: string }) => i.id === report.issue_id)
+        .customer_response,
+      response,
+    );
+    const before = admin.vehicle_description;
+    await assert.rejects(
+      backend.rpc("bot_respond_issue", {
+        p_key: randomUUID(),
+        p_phone: phone,
+        p_issue: report.issue_id,
+        p_response: "Different data",
+      }),
+      /Issue unavailable/,
+    );
+    assert.equal(
+      staffRpc("admin_get_order", { p_order: order.id }).vehicle_description,
+      before,
+    );
+  }
+});
+
+test("blocked customers are silent after one durable notice across session expiry, and unblocking restores ordering", async () => {
+  const phone = "+15550000804";
+  let [notice] = await send(phone, "hola");
+  assert.match(notice.text, /No puedes realizar nuevos pedidos/);
+  for (const text of ["hola", "PEDIDO", "INICIO", "AYUDA"])
+    assert.deepEqual(await send(phone, text), []);
+  sql(
+    `update churru_private.bot_sessions set expires_at=now()-interval '1 day' where customer_id=(select id from churru_private.customers where whatsapp_phone=${literal(phone)});`,
+  );
+  assert.deepEqual(await send(phone, "PEDIDO"), []);
+  assert.equal((await snapshot(phone)).orders.length, 0);
+  const id = sql(
+    `select id from churru_private.customers where whatsapp_phone=${literal(phone)};`,
+  );
+  staffRpc("admin_save_customer", {
+    p_key: randomUUID(),
+    p_customer: id,
+    p_name: "Customer",
+    p_blocked: false,
+  });
+  [notice] = await send(phone, "hola");
+  assert.ok(notice.choices?.some((c) => c.value === "new"));
+  staffRpc("admin_save_customer", {
+    p_key: randomUUID(),
+    p_customer: id,
+    p_name: "Customer",
+    p_blocked: true,
+  });
+  [notice] = await send(phone, "hola");
+  assert.match(notice.text, /No puedes realizar nuevos pedidos/);
+  assert.deepEqual(await send(phone, "hola"), []);
+});
+
+test("feedback is scheduled once 20–30 minutes after delivery and stores two owned immutable numeric ratings", async () => {
+  const phone = "+15550000801";
+  const order = (await snapshot(phone)).orders[0];
+  staffRpc("admin_record_payment", {
+    p_key: randomUUID(),
+    p_order: order.id,
+    p_amount_cents: order.total_cents,
+  });
+  const deliveryArgs = {
+    p_key: randomUUID(),
+    p_order: order.id,
+    p_target: "delivered",
+  };
+  staffRpc("admin_advance_order", deliveryArgs);
+  const scheduleQuery = `select ob.available_at from churru_private.notification_outbox ob join churru_private.order_events e on e.id=ob.event_id where e.order_id=${literal(order.id)} and e.event_type='feedback_requested';`;
+  const scheduledAt = sql(scheduleQuery);
+  const eventScheduleQuery = `select details->>'scheduled_at' from churru_private.order_events where order_id=${literal(order.id)} and event_type='feedback_requested';`;
+  const eventScheduledAt = sql(eventScheduleQuery);
+  assert.equal(Date.parse(eventScheduledAt), Date.parse(scheduledAt));
+  staffRpc("admin_advance_order", deliveryArgs);
+  assert.equal(
+    sql(scheduleQuery),
+    scheduledAt,
+    "Delivery replay must not reroll the delay",
+  );
+  assert.equal(sql(eventScheduleQuery), eventScheduledAt);
+  assert.equal(
+    sql(
+      `select count(*) from churru_private.order_events where order_id=${literal(order.id)} and event_type='feedback_requested';`,
+    ),
+    "1",
+  );
+  const delaySeconds = Number(
+    sql(
+      `select extract(epoch from (ob.available_at-o.delivered_at)) from churru_private.notification_outbox ob join churru_private.order_events e on e.id=ob.event_id join churru_private.orders o on o.id=ob.order_id where o.id=${literal(order.id)} and e.event_type='feedback_requested';`,
+    ),
+  );
+  assert.ok(delaySeconds >= 1200 && delaySeconds <= 1800);
+  assert.equal(delaySeconds, Math.trunc(delaySeconds));
+  assert.ok(
+    (await flushNotifications()).every(
+      (s) =>
+        !s.reply.choices?.some((c) => c.id.startsWith(`rate:${order.id}:`)),
+    ),
+  );
+  await assert.rejects(
+    backend.rpc("bot_rate_order", {
+      p_key: randomUUID(),
+      p_phone: phone,
+      p_order: order.id,
+      p_dimension: "experience",
+      p_rating: 5,
+    }),
+    /Feedback unavailable/,
+  );
+  // Past the minimum delay is not enough: the order's own scheduled time governs.
+  sql(`update churru_private.orders set delivered_at=now()-interval '25 minutes' where id=${literal(order.id)};
+    update churru_private.order_events set details=jsonb_set(details,'{scheduled_at}',to_jsonb(now()+interval '4 minutes')) where order_id=${literal(order.id)} and event_type='feedback_requested';
+    update churru_private.notification_outbox ob set available_at=now()+interval '4 minutes' from churru_private.order_events e where ob.event_id=e.id and e.order_id=${literal(order.id)} and e.event_type='feedback_requested';`);
+  await assert.rejects(
+    backend.rpc("bot_rate_order", {
+      p_key: randomUUID(),
+      p_phone: phone,
+      p_order: order.id,
+      p_dimension: "experience",
+      p_rating: 5,
+    }),
+    /Feedback unavailable/,
+  );
+  assert.ok(
+    (await flushNotifications()).every(
+      (s) => !s.reply.choices?.some((c) => c.id.startsWith(`rate:${order.id}:`)),
+    ),
+  );
+  // A survey due at 20 minutes must accept answers before the old 30-minute gate.
+  sql(`update churru_private.orders set delivered_at=now()-interval '21 minutes' where id=${literal(order.id)};
+    update churru_private.order_events set details=jsonb_set(details,'{scheduled_at}',to_jsonb(now()-interval '1 minute')) where order_id=${literal(order.id)} and event_type='feedback_requested';
+    update churru_private.notification_outbox ob set available_at=now()-interval '1 minute' from churru_private.order_events e where ob.event_id=e.id and e.order_id=${literal(order.id)} and e.event_type='feedback_requested';`);
+  const notices = await flushNotifications();
+  const feedback = notices.find((s) =>
+    s.reply.choices?.some((c) => c.id.startsWith(`rate:${order.id}:`)),
+  )!.reply;
+  assert.equal(feedback.choices?.length, 5);
+  assert.equal(feedback.introImage, "/poster-rating.PNG");
+  assert.equal(feedback.urlButton, undefined);
+  await assert.rejects(
+    backend.rpc("bot_rate_order", {
+      p_key: randomUUID(),
+      p_phone: "+15550000802",
+      p_order: order.id,
+      p_dimension: "experience",
+      p_rating: 1,
+    }),
+    /Feedback unavailable/,
+  );
+  await assert.rejects(
+    backend.rpc("bot_rate_order", {
+      p_key: randomUUID(),
+      p_phone: phone,
+      p_order: order.id,
+      p_dimension: "taste",
+      p_rating: 5,
+    }),
+    /Experience rating required/,
+  );
+  await assert.rejects(
+    backend.rpc("bot_rate_order", {
+      p_key: randomUUID(),
+      p_phone: phone,
+      p_order: order.id,
+      p_dimension: "experience",
+      p_rating: 6,
+    }),
+    /Invalid rating/,
+  );
+  const [taste] = await processMessage(
+    backend,
+    message(phone, `rate:${order.id}:experience:5`, true),
+  );
+  assert.equal(taste.choices?.length, 5);
+  assert.equal(taste.introImage, undefined);
+  await processMessage(
+    backend,
+    message(phone, `rate:${order.id}:experience:1`, true),
+  );
+  const [thanks] = await processMessage(
+    backend,
+    message(phone, `rate:${order.id}:taste:4`, true),
+  );
+  assert.match(thanks.text, /Gracias por calificarnos/);
+  assert.equal(thanks.introImage, undefined);
+  const admin = staffRpc("admin_get_order", { p_order: order.id });
+  assert.equal(admin.feedback.experience, 5);
+  assert.equal(admin.feedback.taste, 4);
+  assert.equal((await flushNotifications()).length, 0);
+});
+
+test("seeded survey schedules vary within bounds without changing existing schedules", async () => {
+  const order = (await snapshot("+15550000801")).orders[0];
+  // Roll back synthetic deliveries; never create additional customer messages.
+  const result = JSON.parse(sql(`begin;
+    do $$ declare delays integer[]:='{}'; seconds integer; begin
+      perform setseed(0.12345);
+      for i in 1..12 loop
+        delete from churru_private.notification_outbox where event_id in
+          (select id from churru_private.order_events where order_id=${literal(order.id)} and event_type='feedback_requested');
+        delete from churru_private.order_events where order_id=${literal(order.id)} and event_type='feedback_requested';
+        perform churru_private.order_event(${literal(order.id)},'delivered');
+        select extract(epoch from (ob.available_at-o.delivered_at))::integer into strict seconds
+          from churru_private.notification_outbox ob join churru_private.order_events e on e.id=ob.event_id
+          join churru_private.orders o on o.id=e.order_id
+          where e.order_id=${literal(order.id)} and e.event_type='feedback_requested';
+        delays:=array_append(delays,seconds);
+      end loop;
+      perform set_config('test.feedback_delays',to_jsonb(delays)::text,true);
+    end $$;
+    select current_setting('test.feedback_delays');
+    rollback;`)) as number[];
+  assert.equal(result.length, 12);
+  assert.ok(result.every((seconds) => seconds >= 1200 && seconds <= 1800));
+  assert.ok(new Set(result).size > 1, "Schedules must not all use a fixed delay");
+});
+
+test("legacy surveys retain their 30-minute eligibility without rescheduling", async () => {
+  const phone = "+15550000801";
+  const order = (await snapshot(phone)).orders[0];
+  sql(`begin;
+    update churru_private.order_events set details=details-'scheduled_at' where order_id=${literal(order.id)} and event_type='feedback_requested';
+    delete from churru_private.order_feedback where order_id=${literal(order.id)};
+    update churru_private.orders set delivered_at=now()-interval '29 minutes' where id=${literal(order.id)};
+    do $$ begin
+      perform set_config('role','service_role',true);
+      perform set_config('request.jwt.claims','{"role":"service_role"}',true);
+      begin
+        perform api.bot_rate_order(${literal(randomUUID())},${literal(phone)},${literal(order.id)},'experience',5);
+        raise exception 'Legacy survey accepted before 30 minutes';
+      exception when others then
+        if sqlerrm<>'Feedback unavailable' then raise; end if;
+      end;
+    end $$;
+    reset role;
+    update churru_private.orders set delivered_at=now()-interval '31 minutes' where id=${literal(order.id)};
+    set local role service_role;
+    set local request.jwt.claims='{"role":"service_role"}';
+    do $$ begin
+      perform api.bot_rate_order(${literal(randomUUID())},${literal(phone)},${literal(order.id)},'experience',5);
+    end $$;
+    rollback;`);
+});
+
+test("guided RPCs and feedback storage cannot be called by public or ordinary authenticated clients", () => {
+  for (const role of ["anon", "authenticated"]) {
+    for (const expression of [
+      "api.bot_block_notice('test-block-notice','+15550000801')",
+      "api.bot_respond_issue('test-response','+15550000801','00000000-0000-0000-0000-000000000001','response')",
+      "api.bot_rate_order('test-rating','+15550000801','00000000-0000-0000-0000-000000000001','taste',5)",
+    ])
+      assert.throws(() => sql(`set role ${role}; select ${expression};`));
+    assert.throws(() =>
+      sql(`set role ${role}; select * from churru_private.order_feedback;`),
+    );
+  }
+});
+
+test("excess-payment reports record the real excess without promising refunds, and custom reports require instructions", async () => {
+  const order = await declaredZelle("+15550000807");
+  assert.throws(() =>
+    reportIssue(order, "underpayment", { p_received_cents: 1500 }),
+  );
+  assert.throws(() => reportIssue(order, "other", { p_public_message: "" }));
+  const overpayment = reportIssue(order, "overpayment", {
+    p_received_cents: 1700,
+  });
+  assert.equal(
+    overpayment.message,
+    issuePreview("overpayment", order.order_number, 1500, 1700),
+  );
+  const admin = staffRpc("admin_get_order", { p_order: order.id });
+  assert.equal(admin.received_cents, 1700);
+  assert.equal(admin.overpaid_cents, 200);
+  assert.equal(admin.refunds.length, 0);
+  assert.match(overpayment.message, /no confirma un reembolso/);
+  const custom = reportIssue(order, "other", {
+    p_public_message: "Por favor confirma el dato {especial} del pedido.",
+    p_internal_note: "Private detail",
+  });
+  const sent = await flushNotifications();
+  const notice = sent.find((s) => s.reply.text === custom.message)!.reply;
+  assert.match(notice.text, /\{especial\}/);
+  assert.doesNotMatch(notice.text, /Private detail/);
+});
+
+test("worker suppresses all automated notifications while blocked and skips feedback outside the messaging window", async () => {
+  const order = (await snapshot("+15550000801")).orders[0];
+  sql(
+    `update churru_private.customers set blocked=true where whatsapp_phone='+15550000801';`,
+  );
+  reportIssue(order, "other", {
+    p_public_message: "Suppressed blocked notification",
+  });
+  assert.ok(
+    (await flushNotifications()).every((s) => s.phone !== "+15550000801"),
+  );
+  sql(`update churru_private.customers set blocked=false,last_inbound_at=now()-interval '25 hours' where whatsapp_phone='+15550000801';
+    delete from churru_private.order_feedback where order_id=${literal(order.id)};
+    update churru_private.notification_outbox ob set status='pending',available_at=now()-interval '1 minute'
+      from churru_private.order_events e where ob.event_id=e.id and e.order_id=${literal(order.id)} and e.event_type='feedback_requested';`);
+  assert.ok(
+    (await flushNotifications()).every((s) => s.phone !== "+15550000801"),
+  );
+  assert.equal(
+    sql(
+      `select ob.status from churru_private.notification_outbox ob join churru_private.order_events e on e.id=ob.event_id where ob.order_id=${literal(order.id)} and e.event_type='feedback_requested';`,
+    ),
+    "skipped",
+  );
+});
+
+test("step-back preserves chronological choices and produces a valid compact cart for real RPC checkout", async () => {
+  const phone = "+15550000809";
+  const group = "40000000-0000-0000-0000-000000000001";
+  const cheese = "20000000-0000-0000-0000-000000000001";
+  const ham = "20000000-0000-0000-0000-000000000002";
+  sql(
+    `update churru_private.combo_groups set quantity=3 where id=${literal(group)};`,
+  );
+  try {
+    const before = sql("select sum(reserved) from churru_private.stock;");
+    await send(phone, "PEDIDO");
+    await choice(phone, "combo:");
+    for (const id of [cheese, ham, cheese])
+      await choice(phone, `product:${id}`);
+    await choice(phone, "back");
+    assert.deepEqual(
+      (await snapshot(phone)).session.context.draft!.selections,
+      [
+        { group_id: group, product_id: cheese, quantity: 1 },
+        { group_id: group, product_id: ham, quantity: 1 },
+      ],
+    );
+    assert.equal(
+      sql("select sum(reserved) from churru_private.stock;"),
+      before,
+    );
+    assert.equal((await snapshot(phone)).orders.length, 0);
+    for (const id of [
+      cheese,
+      "20000000-0000-0000-0000-000000000004",
+      "20000000-0000-0000-0000-000000000099",
+      "20000000-0000-0000-0000-000000000099",
+    ])
+      await choice(phone, `product:${id}`);
+    const state = await snapshot(phone);
+    assert.equal(state.session.state, "review");
+    const selections = state.session.context.items![0].selections;
+    assert.equal(
+      selections.filter((s) => s.group_id === group && s.product_id === cheese)
+        .length,
+      1,
+    );
+    assert.equal(
+      selections.find((s) => s.group_id === group && s.product_id === cheese)!
+        .quantity,
+      2,
+    );
+    await choice(phone, "checkout");
+    await choice(phone, "method:cash");
+    assert.equal((await snapshot(phone)).orders[0].status, "awaiting_payment");
+  } finally {
+    sql(
+      `update churru_private.combo_groups set quantity=2 where id=${literal(group)};`,
+    );
+  }
+});
