@@ -5,6 +5,11 @@
     "tracking": "Order tracking · Churru"
   },
   "App": {
+    "toggleTheme": "Change theme",
+    "appearance": "Appearance",
+    "themeLight": "Light",
+    "themeDark": "Dark",
+    "themeSystem": "System",
     "unknownOperation": "Unknown operation.",
     "youDoNotHavePermissionForThisAction": "You do not have permission for this action.",
     "invalidRequestKey": "Invalid request key.",

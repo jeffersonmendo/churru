@@ -24,6 +24,7 @@ import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { toast } from "@/components/ui/toast";
 import { Spinner } from "@/components/ui/spinner";
 import { Separator } from "@/components/ui/separator";
+import { ModeToggle } from "@/components/mode-toggle";
 export function AuthForm({
   mode,
   notice,
@@ -63,6 +64,9 @@ export function AuthForm({
   return (
     <main className="flex min-h-dvh items-center justify-center bg-muted/30 p-6">
       <div className="flex w-full max-w-md flex-col gap-8">
+        <div className="flex justify-end">
+          <ModeToggle />
+        </div>
         <Link
           href="/"
           className="text-center text-3xl font-semibold tracking-tight text-primary"

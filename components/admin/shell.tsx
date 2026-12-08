@@ -54,6 +54,7 @@ import {
 import { AccountMenu } from "./account-menu";
 import { CaliforniaClock } from "./california-clock";
 import { BusinessStatus } from "./business-status";
+import { ModeToggle } from "@/components/mode-toggle";
 import Image from "next/image";
 const icons = [
   KitchenUtensilsIcon,
@@ -236,28 +237,31 @@ export function AdminShell({
               {copy(section?.name ?? t("details"))}
             </span>
           </div>
-          <div className="hidden items-center gap-3 md:flex">
-            <BusinessStatus
-              key={businessStatus}
-              initialStatus={businessStatus}
-              canManage={canAccess(role, "settings")}
-            />
-            <CaliforniaClock />
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={t("refreshWorkspace")}
-              disabled={pending}
-              onClick={() => startTransition(() => router.refresh())}
-            >
-              <HugeiconsIcon
-                icon={RefreshIcon}
-                data-icon="inline-start"
-                className={pending ? "animate-spin" : undefined}
+          <div className="ml-auto flex items-center gap-3">
+            <div className="hidden items-center gap-3 md:flex">
+              <BusinessStatus
+                key={businessStatus}
+                initialStatus={businessStatus}
+                canManage={canAccess(role, "settings")}
               />
-            </Button>
+              <CaliforniaClock />
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={t("refreshWorkspace")}
+                disabled={pending}
+                onClick={() => startTransition(() => router.refresh())}
+              >
+                <HugeiconsIcon
+                  icon={RefreshIcon}
+                  data-icon="inline-start"
+                  className={pending ? "animate-spin" : undefined}
+                />
+              </Button>
+            </div>
+            <ModeToggle />
+            <MobileMenuButton />
           </div>
-          <MobileMenuButton />
         </header>
         <main
           id="admin-content"

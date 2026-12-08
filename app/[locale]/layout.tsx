@@ -5,6 +5,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { getLocale, getTranslations } from "next-intl/server";
 import { routing } from "@/i18n/routing";
 import { Toaster } from "@/components/ui/toast";
+import { ThemeProvider } from "@/components/theme-provider";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -25,11 +26,22 @@ export default async function RootLayout({
 }: LayoutProps<"/[locale]">) {
   const locale = await getLocale();
   return (
-    <html lang={locale} className={`${geistSans.className} h-full antialiased`}>
+    <html
+      lang={locale}
+      className={`${geistSans.className} h-full antialiased`}
+      suppressHydrationWarning
+    >
       <body className="min-h-full flex flex-col">
-        <NextIntlClientProvider>
-          <Toaster>{children}</Toaster>
-        </NextIntlClientProvider>
+        <ThemeProvider
+          attribute="class"
+          defaultTheme="system"
+          enableSystem
+          disableTransitionOnChange
+        >
+          <NextIntlClientProvider>
+            <Toaster>{children}</Toaster>
+          </NextIntlClientProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

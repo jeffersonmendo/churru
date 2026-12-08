@@ -5,6 +5,11 @@
     "tracking": "Seguimiento del pedido · Churru"
   },
   "App": {
+    "toggleTheme": "Cambiar tema",
+    "appearance": "Apariencia",
+    "themeLight": "Claro",
+    "themeDark": "Oscuro",
+    "themeSystem": "Sistema",
     "unknownOperation": "Operación desconocida.",
     "youDoNotHavePermissionForThisAction": "No tienes permiso para realizar esta acción.",
     "invalidRequestKey": "La clave de solicitud no es válida.",
