@@ -1496,6 +1496,24 @@
     "paymentPartiallyRefunded": "Partially refunded",
     "paymentOverpaid": "Overpayment received",
     "privateLink": "Just for you. Keep this private tracking link safe.",
-    "footer": "Good things are worth the wait."
+    "footer": "Good things are worth the wait.",
+    "feedbackTitle": "How was your Churru?",
+    "feedbackDescription": "Tell us about your experience and the taste. Your feedback helps us improve.",
+    "feedbackExperience": "Your experience",
+    "feedbackTaste": "The taste of your churros",
+    "feedbackScore": "{score} out of 5 · {label}",
+    "feedbackScore1": "Very bad",
+    "feedbackScore2": "Bad",
+    "feedbackScore3": "Okay",
+    "feedbackScore4": "Good",
+    "feedbackScore5": "Excellent",
+    "feedbackSubmit": "Send my rating",
+    "feedbackSaving": "Saving…",
+    "feedbackThanks": "Thank you for rating us!",
+    "feedbackSaved": "Your feedback has been saved. No need to answer again.",
+    "feedbackSummary": "Experience: {experience}/5 · Taste: {taste}/5",
+    "feedbackError": "We could not save your rating. Your selections are still here; please try again in a moment.",
+    "feedbackUnavailable": "This evaluation is unavailable. Refresh the page to check the order and link status.",
+    "feedbackInvalid": "Choose a rating from 1 to 5 for both the experience and the taste."
   }
 }

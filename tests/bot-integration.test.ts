@@ -7,6 +7,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { processMessage } from "../bot/service";
 import { deliverNotifications } from "../bot/notifications";
+import { createNotificationDispatcher } from "../bot/notification-dispatcher";
 import { issuePreview } from "../lib/order-issues";
 import {
   RpcError,
@@ -107,19 +108,17 @@ const reportIssue = (
   });
 async function flushNotifications() {
   const sent: { phone: string; reply: Reply }[] = [];
-  for (let i = 0; i < 100; i++) {
-    if (
-      !(await deliverNotifications(
-        backend,
-        async (phone, reply) => {
-          sent.push({ phone, reply });
-          return `test-provider:${randomUUID()}`;
-        },
-        "https://churru.example.test",
-      ))
-    )
-      break;
-  }
+  const dispatcher = createNotificationDispatcher({
+    backend,
+    send: async (phone, reply) => {
+      sent.push({ phone, reply });
+      return `test-provider:${randomUUID()}`;
+    },
+    appUrl: "https://churru.example.test",
+    maxNotifications: 100,
+    maxDurationMs: 60_000,
+  });
+  await dispatcher.flush();
   return sent;
 }
 async function choice(phone: string, prefix: string) {
@@ -219,6 +218,105 @@ before(
 );
 after(() => {
   if (created) sql(`drop database "${database}" with (force);`, "postgres");
+});
+
+test("real persisted sessions recover missing chat options through buttons without losing a draft", async () => {
+  const phone = "+15550000820";
+  const [original] = await send(phone, "hola");
+  const [notice] = await send(phone, "hola");
+  assert.deepEqual(
+    notice.choices?.map((c) => c.title),
+    ["Ver opciones", "Inicio"],
+  );
+  const [recovered] = await processMessage(
+    backend,
+    message(phone, notice.choices![0].id, true),
+  );
+  assert.deepEqual(recovered, original);
+  await choice(phone, "new");
+  await choice(phone, "combo:");
+  await choice(phone, "product:");
+  const before = await snapshot(phone);
+  const [reminder] = await send(phone, "hola");
+  const [resumed] = await processMessage(
+    backend,
+    message(phone, reminder.choices![0].id, true),
+  );
+  assert.deepEqual(resumed, before.session.context.prompt);
+  await processMessage(backend, message(phone, reminder.choices![1].id, true));
+  const home = await snapshot(phone);
+  assert.equal(home.session.state, "welcome");
+  assert.deepEqual(home.session.context.draft, before.session.context.draft);
+  assert.deepEqual(home.orders, []);
+  await choice(phone, "bag");
+  const continued = await snapshot(phone);
+  assert.equal(continued.session.state, "selection");
+  assert.deepEqual(
+    continued.session.context.draft,
+    before.session.context.draft,
+  );
+});
+
+test("real stock shortages remain visible but unselectable in every product selector", async () => {
+  const phone = "+15550000821";
+  const churro = "20000000-0000-0000-0000-000000000002";
+  const drink = "20000000-0000-0000-0000-000000000007";
+  const sauce = "20000000-0000-0000-0000-000000000098";
+  const sauceGroup = "40000000-0000-0000-0000-000000000003";
+  const stocks = JSON.parse(
+    sql(
+      `select jsonb_object_agg(product_id,on_hand) from churru_private.stock where product_id in (${literal(churro)},${literal(drink)});`,
+    ),
+  ) as Record<string, number>;
+  sql(`update churru_private.stock set on_hand=0 where product_id in (${literal(churro)},${literal(drink)});
+    insert into churru_private.products(id,category_id,sku,name,sale_price_cents)
+      values(${literal(sauce)},'10000000-0000-0000-0000-000000000003','TEST-SOLD-OUT-SAUCE','Salsa de maíz',100);
+    insert into churru_private.stock(product_id,on_hand) values(${literal(sauce)},0);
+    insert into churru_private.combo_options(group_id,product_id) values(${literal(sauceGroup)},${literal(sauce)});`);
+  try {
+    await send(phone, "PEDIDO");
+    await choice(phone, "combo:");
+    for (const [id, name, selections] of [
+      [
+        churro,
+        "Churro de jamón con queso",
+        [
+          "20000000-0000-0000-0000-000000000001",
+          "20000000-0000-0000-0000-000000000001",
+        ],
+      ],
+      [drink, "Maltín Polar", ["20000000-0000-0000-0000-000000000004"]],
+      [
+        sauce,
+        "Salsa de maíz",
+        [
+          "20000000-0000-0000-0000-000000000099",
+          "20000000-0000-0000-0000-000000000099",
+        ],
+      ],
+    ] as const) {
+      for (const selected of selections) {
+        const prompt = (await snapshot(phone)).session.context.prompt!;
+        assert.ok(
+          prompt.text
+            .split("\n")
+            .some((line) => line.includes(name) && line.includes("Agotado")),
+        );
+        assert.ok(prompt.choices?.every((c) => c.value !== `product:${id}`));
+        await choice(phone, `product:${selected}`);
+      }
+    }
+    assert.equal((await snapshot(phone)).session.state, "review");
+    assert.deepEqual((await snapshot(phone)).orders, []);
+  } finally {
+    for (const [id, onHand] of Object.entries(stocks))
+      sql(
+        `update churru_private.stock set on_hand=${onHand} where product_id=${literal(id)};`,
+      );
+    sql(`delete from churru_private.combo_options where product_id=${literal(sauce)};
+      delete from churru_private.stock where product_id=${literal(sauce)};
+      delete from churru_private.products where id=${literal(sauce)};`);
+  }
 });
 
 test("real quote includes idle-kitchen preparation, scales with cart size and keeps prices/cost privacy", async () => {
@@ -740,9 +838,15 @@ test("blocked customers are silent after one durable notice across session expir
   assert.deepEqual(await send(phone, "hola"), []);
 });
 
-test("feedback is scheduled once 20–30 minutes after delivery and stores two owned immutable numeric ratings", async () => {
+test("feedback reminder is scheduled once at exactly 20 minutes and sends one tracking CTA", async () => {
   const phone = "+15550000801";
   const order = (await snapshot(phone)).orders[0];
+  // An earlier capability test revoked this fixture's token. Issue a new test
+  // capability rather than weakening production handling of revoked links.
+  const token = randomBytes(32).toString("base64url");
+  sql(
+    `update churru_private.tracking_tokens set token_hash=churru_private.validate_token(${literal(token)}),token_value=${literal(token)},revoked_at=null where order_id=${literal(order.id)};`,
+  );
   staffRpc("admin_record_payment", {
     p_key: randomUUID(),
     p_order: order.id,
@@ -756,35 +860,31 @@ test("feedback is scheduled once 20–30 minutes after delivery and stores two o
   staffRpc("admin_advance_order", deliveryArgs);
   const scheduleQuery = `select ob.available_at from churru_private.notification_outbox ob join churru_private.order_events e on e.id=ob.event_id where e.order_id=${literal(order.id)} and e.event_type='feedback_requested';`;
   const scheduledAt = sql(scheduleQuery);
-  const eventScheduleQuery = `select details->>'scheduled_at' from churru_private.order_events where order_id=${literal(order.id)} and event_type='feedback_requested';`;
-  const eventScheduledAt = sql(eventScheduleQuery);
-  assert.equal(Date.parse(eventScheduledAt), Date.parse(scheduledAt));
+  const eventQuery = `select details->>'scheduled_at' from churru_private.order_events where order_id=${literal(order.id)} and event_type='feedback_requested';`;
+  assert.equal(Date.parse(sql(eventQuery)), Date.parse(scheduledAt));
   staffRpc("admin_advance_order", deliveryArgs);
   assert.equal(
     sql(scheduleQuery),
     scheduledAt,
-    "Delivery replay must not reroll the delay",
+    "Delivery replay must not reschedule",
   );
-  assert.equal(sql(eventScheduleQuery), eventScheduledAt);
   assert.equal(
     sql(
       `select count(*) from churru_private.order_events where order_id=${literal(order.id)} and event_type='feedback_requested';`,
     ),
     "1",
   );
-  const delaySeconds = Number(
-    sql(
-      `select extract(epoch from (ob.available_at-o.delivered_at)) from churru_private.notification_outbox ob join churru_private.order_events e on e.id=ob.event_id join churru_private.orders o on o.id=ob.order_id where o.id=${literal(order.id)} and e.event_type='feedback_requested';`,
+  assert.equal(
+    Number(
+      sql(
+        `select extract(epoch from (ob.available_at-o.delivered_at)) from churru_private.notification_outbox ob join churru_private.order_events e on e.id=ob.event_id join churru_private.orders o on o.id=ob.order_id where o.id=${literal(order.id)} and e.event_type='feedback_requested';`,
+      ),
     ),
+    1200,
   );
-  assert.ok(delaySeconds >= 1200 && delaySeconds <= 1800);
-  assert.equal(delaySeconds, Math.trunc(delaySeconds));
-  assert.ok(
-    (await flushNotifications()).every(
-      (s) =>
-        !s.reply.choices?.some((c) => c.id.startsWith(`rate:${order.id}:`)),
-    ),
-  );
+  const isReminder = (s: { reply: Reply }) =>
+    s.reply.urlButton?.url.endsWith("#rating");
+  assert.ok((await flushNotifications()).every((s) => !isReminder(s)));
   await assert.rejects(
     backend.rpc("bot_rate_order", {
       p_key: randomUUID(),
@@ -795,36 +895,17 @@ test("feedback is scheduled once 20–30 minutes after delivery and stores two o
     }),
     /Feedback unavailable/,
   );
-  // Past the minimum delay is not enough: the order's own scheduled time governs.
-  sql(`update churru_private.orders set delivered_at=now()-interval '25 minutes' where id=${literal(order.id)};
-    update churru_private.order_events set details=jsonb_set(details,'{scheduled_at}',to_jsonb(now()+interval '4 minutes')) where order_id=${literal(order.id)} and event_type='feedback_requested';
-    update churru_private.notification_outbox ob set available_at=now()+interval '4 minutes' from churru_private.order_events e where ob.event_id=e.id and e.order_id=${literal(order.id)} and e.event_type='feedback_requested';`);
-  await assert.rejects(
-    backend.rpc("bot_rate_order", {
-      p_key: randomUUID(),
-      p_phone: phone,
-      p_order: order.id,
-      p_dimension: "experience",
-      p_rating: 5,
-    }),
-    /Feedback unavailable/,
-  );
-  assert.ok(
-    (await flushNotifications()).every(
-      (s) => !s.reply.choices?.some((c) => c.id.startsWith(`rate:${order.id}:`)),
-    ),
-  );
-  // A survey due at 20 minutes must accept answers before the old 30-minute gate.
   sql(`update churru_private.orders set delivered_at=now()-interval '21 minutes' where id=${literal(order.id)};
     update churru_private.order_events set details=jsonb_set(details,'{scheduled_at}',to_jsonb(now()-interval '1 minute')) where order_id=${literal(order.id)} and event_type='feedback_requested';
     update churru_private.notification_outbox ob set available_at=now()-interval '1 minute' from churru_private.order_events e where ob.event_id=e.id and e.order_id=${literal(order.id)} and e.event_type='feedback_requested';`);
-  const notices = await flushNotifications();
-  const feedback = notices.find((s) =>
-    s.reply.choices?.some((c) => c.id.startsWith(`rate:${order.id}:`)),
-  )!.reply;
-  assert.equal(feedback.choices?.length, 5);
-  assert.equal(feedback.introImage, "/poster-rating.PNG");
-  assert.equal(feedback.urlButton, undefined);
+  const reminders = (await flushNotifications()).filter(isReminder);
+  assert.equal(reminders.length, 1);
+  assert.equal(reminders[0].reply.image, "/poster-rating.PNG");
+  assert.equal(reminders[0].reply.introImage, undefined);
+  assert.equal(reminders[0].reply.choices, undefined);
+  assert.match(reminders[0].reply.urlButton!.url, /\/track\/[^/?]+\?lang=es#rating$/);
+  assert.equal((await flushNotifications()).length, 0);
+  // Already-issued chat buttons remain valid and cannot overwrite ratings.
   await assert.rejects(
     backend.rpc("bot_rate_order", {
       p_key: randomUUID(),
@@ -860,7 +941,6 @@ test("feedback is scheduled once 20–30 minutes after delivery and stores two o
     message(phone, `rate:${order.id}:experience:5`, true),
   );
   assert.equal(taste.choices?.length, 5);
-  assert.equal(taste.introImage, undefined);
   await processMessage(
     backend,
     message(phone, `rate:${order.id}:experience:1`, true),
@@ -870,20 +950,17 @@ test("feedback is scheduled once 20–30 minutes after delivery and stores two o
     message(phone, `rate:${order.id}:taste:4`, true),
   );
   assert.match(thanks.text, /Gracias por calificarnos/);
-  assert.equal(thanks.introImage, undefined);
   const admin = staffRpc("admin_get_order", { p_order: order.id });
   assert.equal(admin.feedback.experience, 5);
   assert.equal(admin.feedback.taste, 4);
-  assert.equal((await flushNotifications()).length, 0);
 });
 
-test("seeded survey schedules vary within bounds without changing existing schedules", async () => {
+test("every new delivery uses a fixed 1200-second reminder delay", async () => {
   const order = (await snapshot("+15550000801")).orders[0];
-  // Roll back synthetic deliveries; never create additional customer messages.
-  const result = JSON.parse(sql(`begin;
+  const result = JSON.parse(
+    sql(`begin;
     do $$ declare delays integer[]:='{}'; seconds integer; begin
-      perform setseed(0.12345);
-      for i in 1..12 loop
+      for i in 1..5 loop
         delete from churru_private.notification_outbox where event_id in
           (select id from churru_private.order_events where order_id=${literal(order.id)} and event_type='feedback_requested');
         delete from churru_private.order_events where order_id=${literal(order.id)} and event_type='feedback_requested';
@@ -897,37 +974,83 @@ test("seeded survey schedules vary within bounds without changing existing sched
       perform set_config('test.feedback_delays',to_jsonb(delays)::text,true);
     end $$;
     select current_setting('test.feedback_delays');
-    rollback;`)) as number[];
-  assert.equal(result.length, 12);
-  assert.ok(result.every((seconds) => seconds >= 1200 && seconds <= 1800));
-  assert.ok(new Set(result).size > 1, "Schedules must not all use a fixed delay");
+    rollback;`),
+  ) as number[];
+  assert.deepEqual(result, [1200, 1200, 1200, 1200, 1200]);
 });
 
-test("legacy surveys retain their 30-minute eligibility without rescheduling", async () => {
+test("tracking ratings accept the bearer at five minutes, preserve chat answers and cancel unsent reminders", async () => {
   const phone = "+15550000801";
   const order = (await snapshot(phone)).orders[0];
-  sql(`begin;
-    update churru_private.order_events set details=details-'scheduled_at' where order_id=${literal(order.id)} and event_type='feedback_requested';
+  const token = order.tracking_token!;
+  const result = JSON.parse(
+    sql(`begin;
     delete from churru_private.order_feedback where order_id=${literal(order.id)};
-    update churru_private.orders set delivered_at=now()-interval '29 minutes' where id=${literal(order.id)};
-    do $$ begin
-      perform set_config('role','service_role',true);
-      perform set_config('request.jwt.claims','{"role":"service_role"}',true);
-      begin
-        perform api.bot_rate_order(${literal(randomUUID())},${literal(phone)},${literal(order.id)},'experience',5);
-        raise exception 'Legacy survey accepted before 30 minutes';
-      exception when others then
-        if sqlerrm<>'Feedback unavailable' then raise; end if;
-      end;
-    end $$;
-    reset role;
-    update churru_private.orders set delivered_at=now()-interval '31 minutes' where id=${literal(order.id)};
+    update churru_private.orders set delivered_at=now()-interval '5 minutes' where id=${literal(order.id)};
+    update churru_private.notification_outbox ob set status='pending',available_at=now()+interval '15 minutes'
+      from churru_private.order_events e where ob.event_id=e.id and e.order_id=${literal(order.id)} and e.event_type='feedback_requested';
     set local role service_role;
     set local request.jwt.claims='{"role":"service_role"}';
+    do $$ begin perform api.bot_rate_order(${literal(randomUUID())},${literal(phone)},${literal(order.id)},'experience',5); end $$;
+    set local role anon;
     do $$ begin
-      perform api.bot_rate_order(${literal(randomUUID())},${literal(phone)},${literal(order.id)},'experience',5);
+      perform api.submit_order_feedback(${literal(token)},1,4);
+      perform api.submit_order_feedback(${literal(token)},2,2);
     end $$;
+    select api.get_order_tracking(${literal(token)});
+    rollback;`),
+  );
+  assert.deepEqual(result.feedback, { experience: 5, taste: 4 });
+  assert.equal(
+    Date.parse(result.feedback_available_at) - Date.parse(result.delivered_at),
+    300_000,
+  );
+  assert.ok(!JSON.stringify(result.feedback).includes(order.id));
+  // Rollback-only test of cancellation and first-write-wins for fresh ratings.
+  const cancelled = sql(`begin;
+    delete from churru_private.order_feedback where order_id=${literal(order.id)};
+    update churru_private.orders set delivered_at=now()-interval '6 minutes' where id=${literal(order.id)};
+    update churru_private.notification_outbox ob set status='pending',available_at=now()+interval '14 minutes'
+      from churru_private.order_events e where ob.event_id=e.id and e.order_id=${literal(order.id)} and e.event_type='feedback_requested';
+    set local role anon;
+    do $$ begin perform api.submit_order_feedback(${literal(token)},3,4); end $$;
+    reset role;
+    select ob.status from churru_private.notification_outbox ob join churru_private.order_events e on e.id=ob.event_id
+      where e.order_id=${literal(order.id)} and e.event_type='feedback_requested';
     rollback;`);
+  assert.equal(cancelled, "skipped");
+});
+
+test("tracking feedback rejects invalid, revoked, expired, blocked and undelivered bearers without exposing private data", async () => {
+  const order = (await snapshot("+15550000801")).orders[0];
+  const token = order.tracking_token!;
+  const publicCall = (
+    bearer: string,
+    experience: number | null = 5,
+    taste = 4,
+  ) =>
+    `set role anon; select api.submit_order_feedback(${literal(bearer)},${literal(experience)},${taste});`;
+  assert.throws(() => sql(publicCall("?".repeat(43))));
+  assert.throws(() => sql(publicCall("X".repeat(43))), /Feedback unavailable/);
+  assert.throws(() => sql(publicCall(token, 6)), /Invalid rating/);
+  assert.throws(() => sql(publicCall(token, null)), /Invalid rating/);
+  for (const update of [
+    `update churru_private.orders set delivered_at=now()-interval '4 minutes 59 seconds' where id=${literal(order.id)};`,
+    `update churru_private.orders set status='confirmed' where id=${literal(order.id)};`,
+    `update churru_private.orders set tracking_expires_at=now()-interval '1 second' where id=${literal(order.id)};`,
+    `update churru_private.tracking_tokens set revoked_at=now() where order_id=${literal(order.id)};`,
+    `update churru_private.customers set blocked=true where whatsapp_phone='+15550000801';`,
+  ])
+    assert.throws(
+      () => sql(`begin; ${update} ${publicCall(token)} rollback;`),
+      /Feedback unavailable/,
+    );
+  // Staff logins do not bypass the bearer boundary.
+  assert.throws(() =>
+    sql(
+      `set role authenticated; select api.submit_order_feedback(${literal("Z".repeat(43))},5,4);`,
+    ),
+  );
 });
 
 test("guided RPCs and feedback storage cannot be called by public or ordinary authenticated clients", () => {

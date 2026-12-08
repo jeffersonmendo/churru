@@ -2,6 +2,7 @@
 
 import { SelectionPrice } from "./selection-price";
 import { ComboAdjustmentLine } from "./combo-adjustment-line";
+import { TrackingFeedback } from "./tracking-feedback";
 
 import Image from "next/image";
 import { Fredoka } from "next/font/google";
@@ -95,9 +96,11 @@ function TrackingProductImage({ selection }: { selection: Row }) {
 
 export function TrackingView({
   order: o,
+  token,
   initialNow,
 }: {
   order: Row;
+  token: string;
   initialNow: number;
 }) {
   const t = useTranslations("Tracking");
@@ -508,6 +511,10 @@ export function TrackingView({
                 </Alert>
               ))}
           </div>
+        </div>
+
+        <div className="mx-auto w-full max-w-3xl px-5 sm:px-8">
+          <TrackingFeedback order={o} token={token} now={now} />
         </div>
 
         <footer className="mx-auto flex w-full max-w-3xl flex-col items-center gap-3 px-5 py-4 text-center text-sm text-muted-foreground sm:px-8">

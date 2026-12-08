@@ -1496,6 +1496,24 @@
     "paymentPartiallyRefunded": "Reembolso parcial",
     "paymentOverpaid": "Pago recibido en exceso",
     "privateLink": "Solo para ti. No compartas este enlace privado de seguimiento.",
-    "footer": "Lo bueno se disfruta recién hecho."
+    "footer": "Lo bueno se disfruta recién hecho.",
+    "feedbackTitle": "¿Cómo estuvo tu Churru?",
+    "feedbackDescription": "Cuéntanos qué te parecieron la experiencia y el sabor. Tu opinión nos ayuda a mejorar.",
+    "feedbackExperience": "Tu experiencia",
+    "feedbackTaste": "El sabor de tus churros",
+    "feedbackScore": "{score} de 5 · {label}",
+    "feedbackScore1": "Muy mala",
+    "feedbackScore2": "Mala",
+    "feedbackScore3": "Regular",
+    "feedbackScore4": "Buena",
+    "feedbackScore5": "Excelente",
+    "feedbackSubmit": "Enviar mi calificación",
+    "feedbackSaving": "Guardando…",
+    "feedbackThanks": "¡Gracias por calificarnos!",
+    "feedbackSaved": "Guardamos tu opinión. No necesitas responder de nuevo.",
+    "feedbackSummary": "Experiencia: {experience}/5 · Sabor: {taste}/5",
+    "feedbackError": "No pudimos guardar tu calificación. Tus selecciones siguen aquí; inténtalo de nuevo en unos momentos.",
+    "feedbackUnavailable": "La evaluación no está disponible. Actualiza la página para comprobar el estado del pedido y del enlace.",
+    "feedbackInvalid": "Selecciona una calificación del 1 al 5 para la experiencia y otra para el sabor."
   }
 }

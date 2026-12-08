@@ -435,6 +435,10 @@ export type Database = {
       create_cart: { Args: { p_items: Json; p_token: string }; Returns: Json };
       get_menu: { Args: never; Returns: Json };
       get_order_tracking: { Args: { p_token: string }; Returns: Json };
+      submit_order_feedback: {
+        Args: { p_token: string; p_experience: number; p_taste: number };
+        Returns: Json;
+      };
       quote_cart: { Args: { p_items: Json }; Returns: Json };
       worker_claim_notifications: { Args: { p_limit?: number }; Returns: Json };
       worker_expire_reservations: { Args: { p_limit?: number }; Returns: Json };

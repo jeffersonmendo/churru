@@ -304,9 +304,23 @@ export async function advance(
         return [];
       return [[`product:${product.id}`, plain(product.name)]];
     });
+    const productDetails = group.options
+      .flatMap((option) => {
+        const product = menu.products.find((p) => p.id === option.product_id);
+        if (!product) return [];
+        const status = !product.available
+          ? option.unit_total_cents == null ? "No disponible" : "Agotado"
+          : !group.allow_repeats && selected.some((s) => s.product_id === product.id)
+            ? "Ya seleccionado"
+            : "";
+        return [
+          `• ${plain(product.name)} — ${option.unit_total_cents == null ? "Precio por confirmar" : money(option.unit_total_cents)}${status ? ` · *${status}*` : ""}`,
+        ];
+      })
+      .join("\n");
     if (!options.length)
       return say(
-        "😔 *Se agotaron las opciones de esta selección.*\nPuedes retroceder para cambiar tu selección o elegir otro combo.",
+        `😔 *No quedan opciones para este paso.*\nPuedes retroceder para cambiar tu selección o elegir otro combo.\n\n${productDetails}`,
         [
           ["add", "Elegir otro combo"],
           ["back", "Atrás"],
@@ -333,20 +347,7 @@ export async function advance(
     const details: string[] = [];
     if (group.allow_repeats && group.quantity > 1)
       details.push("Puedes repetir tu opción favorita.");
-    details.push(
-      group.options
-        .flatMap((option) => {
-          const choice = options.find(
-            ([value]) => value === `product:${option.product_id}`,
-          );
-          return choice
-            ? [
-                `• ${choice[1]} — ${option.unit_total_cents == null ? "Precio por confirmar" : money(option.unit_total_cents)}`,
-              ]
-            : [];
-        })
-        .join("\n"),
-    );
+    details.push(productDetails);
     const selectedNames = compactSelections(draft.selections).map(
       (s) =>
         `_${s.quantity} × ${plain(menu.products.find((p) => p.id === s.product_id)?.name ?? "Producto")}_`,
@@ -476,7 +477,7 @@ export async function advance(
     replies: [
       {
         text: context.prompt?.choices?.length
-          ? "👆 Elige una de las opciones del mensaje anterior para continuar con este paso."
+          ? "👆 Elige una opción para continuar. Si no ves las opciones, pulsa «Ver opciones» para mostrarlas de nuevo."
           : state === "payer" || state === "correct_payer"
             ? "👤 Para continuar, escribe el nombre completo del titular de la transferencia."
             : state === "vehicle"
@@ -484,7 +485,12 @@ export async function advance(
               : state === "issue_response"
                 ? (context.prompt?.text ??
                   "Escribe el dato solicitado para continuar.")
-                : "Responde lo solicitado en el mensaje anterior para continuar.",
+                : "Para continuar, pulsa «Ver opciones» y revisa el paso actual.",
+        // Navigation does not replace the saved prompt or its selection IDs.
+        choices: [
+          { id: "CONTINUAR", title: "Ver opciones", value: "resume" },
+          { id: "INICIO", title: "Inicio", value: "home" },
+        ],
       },
     ],
   });
@@ -505,6 +511,9 @@ export async function advance(
   let value = input.action
     ? context.prompt?.choices?.find((c) => c.id === input.text)?.value
     : undefined;
+  // These existing commands are safe navigation even from an older nudge.
+  if (input.action && ["CONTINUAR", "INICIO"].includes(input.text))
+    value = input.text === "CONTINUAR" ? "resume" : "home";
   if (!input.action) {
     value = context.prompt?.choices?.find(
       (c, index) =>
@@ -523,6 +532,7 @@ export async function advance(
       repetir: "repeat",
       retomar: "bag",
       continuar: "resume",
+      "ver opciones": "resume",
     };
     value = commands[inputText] ?? value;
   }

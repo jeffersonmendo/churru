@@ -60,18 +60,70 @@ accepts text and native button/list replies, with a 1 MiB streamed request limit
 No unsigned simulator HTTP endpoint is exposed. Configure additional edge rate
 limits before public launch.
 
-Run the separate notification worker only when ready to send actual messages:
+## Notification runtime
+
+With sender credentials configured, Next.js owns notification delivery. Start
+only the application:
 
 ```bash
-npm run bot:worker
-# Process at most one notification and exit:
-npm run bot:worker -- --once
+pnpm run dev
+# Or, for a persistent production Node.js server:
+pnpm run build
+pnpm run start
 ```
 
-This process sends **real messages**, including pending eligible outbox entries
-in its configured database. Do not start it against console/fixture data expecting
-a dry run. It needs an always-running Node process; starting `next dev` alone does
-not run it. Deploy/supervise it separately from a serverless Next.js application.
+Successful admin mutations and signed inbound webhooks schedule a bounded
+post-response drain with Next.js `after()`. A delivery failure never changes a
+successfully committed order operation into an error. Node server startup also
+starts a three-second poll of the existing durable outbox, so due surveys,
+safe retries and pending messages from before a restart need no browser activity
+or second terminal. A process-wide singleton coalesces startup/HMR/request drains;
+database leases still arbitrate between processes and instances.
+
+This sends **real messages**. Do not run the app against console/fixture data
+expecting a dry run. `WHATSAPP_NOTIFICATIONS_ENABLED=false` disables outbox
+delivery for tests or console-only work; signed webhook replies are separate.
+Missing sender credentials leave delivery disabled. Production builds and Vercel
+preview environments never start the notification dispatcher. Restart Next.js
+after changing sender environment variables. The old `pnpm run bot:worker` and
+`pnpm run bot:worker -- --once` commands remain optional operator diagnostics,
+not a launch requirement.
+
+### Vercel serverless deployment
+
+Vercel does not run `next start` as a permanent Node.js server. There is no
+in-memory polling loop in that environment. Post-commit actions still trigger
+immediate delivery, but surveys and unattended retries require a scheduler
+calling `GET /api/whatsapp/notifications`. The route uses the same dispatcher,
+requires `Authorization: Bearer <CRON_SECRET>` (at least 32 random characters),
+returns `no-store`, and never accepts browser Supabase credentials as authority.
+It fails closed if the secret or sender is missing. Keep the secret server-side.
+
+For Vercel **Pro**, add this to `vercel.json` and configure `CRON_SECRET` in the
+production environment; Vercel supplies the authorization header automatically:
+
+```json
+{
+  "crons": [{ "path": "/api/whatsapp/notifications", "schedule": "* * * * *" }]
+}
+```
+
+The scheduler can add polling delay to an event's stored due time; delivery is
+not guaranteed at an exact second. Legacy Vercel Cron Jobs on Hobby run only
+daily, and the newer Schedules offering has a 15-minute minimum on Hobby. Neither
+is suitable for prompt pickup notifications and reliably near-due surveys. Do
+not claim unattended serverless delivery until a suitable scheduler is active.
+The Pro cron config is intentionally not enabled in this Hobby project: doing so
+would make Hobby deployments fail. A persistent `pnpm run dev/start` server does
+not need `CRON_SECRET` or an external scheduler.
+
+References: [Next.js after](https://nextjs.org/docs/app/api-reference/functions/after),
+[Vercel Cron limits](https://vercel.com/docs/cron-jobs/usage-and-pricing),
+[Vercel Schedules](https://vercel.com/docs/schedules).
+
+Runtime verification: `pnpm run test:bot:runtime` copies the application without
+`.env` files and runs real Next dev/build/start against fake RPC and Graph
+endpoints. It never starts the developer app or sends real WhatsApp messages.
 
 ## Supported flow
 
@@ -282,14 +334,28 @@ order estimate through the shared backend.
 
 ## Guided corrections, blocked customers and feedback
 
-Apply `20261206100000_guided_customer_flow.sql` and restart the bot worker when
+Apply `20261206100000_guided_customer_flow.sql` and restart Next.js when
 updating an existing environment. This migration is additive, preserves receipts
 and existing orders, and does not open the business or manufacture inventory.
 
 Welcomes never use customer names. A customer with a completed order receives a
 returning welcome. Repeated greetings and unrelated text preserve the current
-choice IDs and draft, sending only a concise nudge instead of another poster or
-welcome. `INICIO` is still the explicit way to return to the main menu.
+choice IDs and draft, sending a concise nudge with native **Ver opciones** and
+**Inicio** buttons instead of automatically repeating the poster or welcome.
+**Ver opciones** replays the saved step; **Inicio** opens the welcome menu while
+preserving the bag, partial combo and existing orders. These buttons reuse the
+existing `CONTINUAR` and `INICIO` commands without replacing the saved prompt.
+Text-entry nudges offer the same exits. No local-chat-deletion detection, new
+session state or destructive reset is introduced. Expiry and blocking still apply.
+
+Product selectors list all published options in the current combo group with
+their actual option prices. A priced product with `available=false` is shown as
+**Agotado**, not silently removed from the message. Missing prices are shown as
+**Precio por confirmar · No disponible**, not asserted to be a stock shortage.
+An already-chosen product in a non-repeatable group is shown as **Ya seleccionado**.
+Only currently selectable products appear in native buttons/list rows. This
+applies uniformly to churros, drinks and sauces, including later slots. Inactive
+or archived products omitted by `get_menu` are not invented or reintroduced.
 
 The existing **Report order issue** form has conditional fields and an automatic
 customer-message preview. Standard reports cover a missing payment, re-requested
@@ -311,25 +377,37 @@ the expiring conversation; later inbound messages receive no automated reply.
 Notifications are also suppressed while blocked. Unblocking resets the notice
 marker and restores ordering. No financial or order history is deleted.
 
-Delivery creates one `feedback_requested` event scheduled randomly between 20 and
-30 minutes after `delivered_at` (inclusive, with one-second precision). The time is
-chosen once and stored in `details.scheduled_at`; delivery replays do not reroll it.
-The outbox starts at that time, but worker polling, downtime or retries can delay
-actual delivery. Rating eligibility uses the stored event time, not the mutable
-outbox retry time. Surveys created before this change keep their original
-30-minute schedule. The existing separately supervised worker sends
-the rating poster (`public/poster-rating.PNG`) once as a standalone introduction,
-followed by a five-row native emotion selector for experience; the selection
-requests a second five-row selector for churro taste, without repeating the poster.
-Native lists do not support image headers. Both ratings are stored as integers 1–5, scoped
-to the owned completed order, first-answer-wins, and shown on its admin detail.
-Feedback actions do not replace an unfinished ordering prompt or bag. There are
-no reminders and no retroactive surveys for already completed orders.
+Delivery creates one `feedback_requested` reminder scheduled at exactly
+`delivered_at + 20 minutes`. Its deadline is persisted in `details.scheduled_at`;
+delivery replays do not reschedule it. Pending legacy requests with no attempts
+move to that same fixed deadline; sent, skipped, uncertain and retrying records
+are not resurrected or reset. Polling, downtime and provider retries can delay
+actual arrival; the scheduled deadline is not an exact delivery guarantee.
+
+The customer tracking page shows an inline evaluation card five minutes after
+delivery, without an automatic modal. It collects experience and taste (1–5) in
+one submission through the same-origin `submitTrackingFeedback` Server Action,
+which calls `submit_order_feedback` from Next.js with the publishable key. The RPC
+is authorized only by the unrevoked, unexpired tracking bearer. Customer browsers
+never need direct HTTP access to the internal Supabase host for this mutation. Public tracking returns only the two scores and the
+computed availability timestamp, never the customer's identity or an order ID.
+The card refreshes with the existing live tracking updates and safety poll.
+
+At 20 minutes the dispatcher sends one native URL CTA containing the rating
+poster, text and **Calificar mi pedido** button linking to `/track/<token>?lang=es#rating`,
+only while feedback is incomplete. Completing the card cancels unclaimed reminders;
+the worker also checks existing feedback before claiming and again before sending.
+A send already in progress cannot be recalled. Missing/revoked/expired tracking
+links never generate a broken reminder. Previously issued chat rating buttons
+remain supported and share the same first-answer-wins table and order lock;
+website submissions preserve any dimension already answered in chat. The admin
+order detail reads the same ratings. No additional follow-up reminder is created.
 
 The existing 24-hour messaging window still applies: an expired or blocked
-recipient is skipped, not contacted with an unapproved template. The worker must
-be running for issue notifications and delayed surveys. Verification uses fake
-senders and isolated databases; never run the real worker as a test.
+recipient is skipped, not contacted with an unapproved template. Next.js must
+remain running on a persistent Node host, or the authenticated scheduled route
+must be active on Vercel, for unattended delayed surveys. Verification uses fake
+senders and isolated databases; never run the real sender as a test.
 
 Design and regression map: [Guided customer flow](whatsapp-flow-improvements.md).
 

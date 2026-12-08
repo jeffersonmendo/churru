@@ -3,7 +3,6 @@ import defaults from "./message-defaults.json";
 import { label, readyForArrival, time, trackingUrl } from "./presentation";
 import { money, type Backend, type Reply, type Snapshot } from "./types";
 import { posters } from "./posters";
-import { feedbackPrompt } from "./feedback";
 
 interface Notification {
   notification_id: string;
@@ -62,6 +61,14 @@ export async function deliverNotifications(
           false,
           "Order context unavailable; manual review required.",
         );
+      if (
+        notification.event_type === "feedback_requested" &&
+        (order.feedback?.taste != null || !order.tracking_token)
+      )
+        throw new DeliveryError(
+          false,
+          "Feedback completed or tracking unavailable; no send attempted.",
+        );
       const deadline = Date.parse(notification.messaging_deadline);
       if (!Number.isFinite(deadline) || deadline <= Date.now())
         throw new DeliveryError(
@@ -101,11 +108,14 @@ export async function deliverNotifications(
         defaults[notification.event_type as keyof typeof defaults];
       const feedback =
         notification.event_type === "feedback_requested"
-          ? feedbackPrompt(
-              order.id,
-              order.order_number,
-              order.feedback?.experience == null ? "experience" : "taste",
-            )
+          ? {
+              text: `🧡 *¿Cómo estuvo tu pedido #${order.order_number}?*\n\nCuéntanos qué te pareció la experiencia y el sabor de tus churros. Tu opinión nos ayuda a mejorar.`,
+              image: posters.rating,
+              urlButton: {
+                title: "Calificar mi pedido",
+                url: `${trackingUrl(order.tracking_token!, appUrl)}#rating`,
+              },
+            }
           : undefined;
       const issue =
         notification.event_type === "issue_reported" &&
@@ -154,7 +164,7 @@ export async function deliverNotifications(
         {
           text,
           ...(feedback
-            ? { choices: feedback.choices, introImage: feedback.introImage }
+            ? { image: feedback.image, urlButton: feedback.urlButton }
             : {}),
           ...(issue &&
           [

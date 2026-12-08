@@ -100,6 +100,7 @@ try {
     "messages",
     "public",
     "proxy.ts",
+    "instrumentation.ts",
     "tsconfig.json",
     "package.json",
     "package-lock.json",
@@ -200,6 +201,7 @@ export default { ...config, turbopack: { ...config.turbopack, root: ${JSON.strin
     CHURRU_E2E_WORKDIR: workdir,
     CHURRU_E2E_PROJECT_ID: projectId,
     ADMIN_TEST_URL: origin,
+    WHATSAPP_NOTIFICATIONS_ENABLED: "false",
   };
   // Do not inherit privileged service credentials from a developer shell.
   delete env.SUPABASE_SECRET_KEY;

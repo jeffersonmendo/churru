@@ -14,10 +14,11 @@
     "test:setup": "python3 scripts/test_business_setup.py",
     "admin:create-owner": "node scripts/create-owner.mjs",
     "test:i18n": "tsx --test tests/i18n.test.ts",
-    "test:bot": "node --import tsx --test tests/bot.test.ts",
+    "test:bot": "node --import tsx --test tests/bot.test.ts tests/notification-runtime.test.ts tests/tracking-feedback.test.ts",
     "bot:chat": "node --import tsx scripts/bot-chat.mts",
     "bot:worker": "node --import tsx scripts/bot-worker.mts",
     "test:bot:integration": "node --import tsx --test tests/bot-integration.test.ts",
+    "test:bot:runtime": "node scripts/test-notification-runtime.mjs",
     "test:pricing:e2e": "node scripts/run-admin-e2e.mjs pricing"
   },
   "dependencies": {

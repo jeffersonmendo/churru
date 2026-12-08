@@ -8,6 +8,7 @@ import {
   validSignature,
 } from "@/bot/cloud";
 import { processMessage, TurnBusy } from "@/bot/service";
+import { scheduleNotifications } from "@/bot/notification-kick";
 
 export const maxDuration = 60;
 
@@ -64,6 +65,7 @@ export async function POST(request: Request) {
   try {
     const backend = createBackend();
     const sender = createCloudSender();
+    scheduleNotifications();
     for (const input of inputs) {
       const replies = await processMessage(backend, input);
       for (const reply of replies) {

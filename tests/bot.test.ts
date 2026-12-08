@@ -1589,14 +1589,27 @@ test("notifications expose tracking only after acceptance and arrival only while
   await notify();
   assert.equal(sent.at(-1)?.image, posters.thanks);
   event = "feedback_requested";
+  f.snapshot.orders[0].tracking_token = "x".repeat(43);
   await notify();
-  assert.equal(sent.at(-1)?.introImage, posters.rating);
-  assert.equal(sent.at(-1)?.image, undefined);
-  assert.equal(sent.at(-1)?.choices?.length, 5);
+  const reminder = sent.at(-1)!;
+  assert.equal(reminder.image, posters.rating);
+  assert.equal(reminder.introImage, undefined);
+  assert.equal(reminder.choices, undefined);
+  assert.match(reminder.urlButton!.url, /#rating$/);
+  const payloads = messagePayloads("15550000999", reminder, "https://example.ts.net");
+  assert.equal(payloads.length, 1, "Poster, body and external URL must be a single message");
+  assert.equal((payloads[0] as { interactive: { type: string } }).interactive.type, "cta_url");
   f.snapshot.orders[0].feedback = { experience: 5, taste: null };
   await notify();
-  assert.equal(sent.at(-1)?.introImage, undefined);
-  assert.match(sent.at(-1)!.text, /ricos/);
+  assert.match(sent.at(-1)!.urlButton!.url, /#rating$/);
+  f.snapshot.orders[0].feedback = { experience: 5, taste: 4 };
+  const count = sent.length;
+  await notify();
+  assert.equal(sent.length, count, "Completed ratings must not be reminded even after claim");
+  f.snapshot.orders[0].feedback = undefined;
+  f.snapshot.orders[0].tracking_token = null;
+  await notify();
+  assert.equal(sent.length, count, "Never send a reminder without a usable tracking link");
 });
 
 test("fresh bootstrap inserts Spanish catalog and the exact runtime message defaults", () => {
@@ -1919,12 +1932,66 @@ test("unknown help text nudges the current step instead of claiming a staffed ha
   const f = fake();
   await processMessage(f.backend, input("hola"));
   const [reply] = await processMessage(f.backend, input("AYUDA"));
-  assert.match(reply.text, /opciones del mensaje anterior/);
+  assert.match(reply.text, /Ver opciones/);
   assert.doesNotMatch(reply.text, /equipo|solicitud|respuesta puede/);
   assert.equal(f.snapshot.session.human_requested, false);
 });
 
-test("the real drink prompt keeps instruction, prices and all options in one message", async () => {
+test("selectors disclose sold-out churros, drinks and sauces without making them selectable", async () => {
+  const f = fake();
+  for (const [category, name, price] of [
+    ["churros", "Churro de bocadillo con queso", 600],
+    ["drinks", "Sprite", 100],
+    ["sauces", "Salsa de maíz", 100],
+  ] as const) {
+    const id = `sold-out-${category}`;
+    f.catalog.products.push({
+      id, category_id: category, name, unit_total_cents: price, available: false,
+    });
+    const group = f.catalog.combos[0].groups.find((g) => g.id === category)!;
+    group.options.push({ product_id: id, unit_total_cents: price });
+  }
+  await processMessage(f.backend, input("PEDIDO"));
+  await choose(f.backend, f.snapshot, "combo:combo");
+  for (const [category, name, price, selections] of [
+    ["churros", "Churro de bocadillo con queso", "$6.00", ["cheese", "cheese"]],
+    ["drinks", "Sprite", "$1.00", ["drink"]],
+    ["sauces", "Salsa de maíz", "$1.00", ["sauce", "sauce"]],
+  ] as const) {
+    for (const product of selections) {
+      const prompt = f.snapshot.session.context.prompt!;
+      assert.ok(prompt.text.includes(`• ${name} — ${price} · *Agotado*`));
+      assert.ok(prompt.choices?.every((c) => c.value !== `product:sold-out-${category}`));
+      const payloads = messagePayloads("+15550000999", prompt, "https://churru.example.test");
+      assert.ok(JSON.stringify(payloads).includes("Agotado"));
+      await choose(f.backend, f.snapshot, `product:${product}`);
+    }
+  }
+  assert.equal(f.snapshot.session.state, "review");
+});
+
+test("missing prices and non-repeatable selections are not falsely described as sold out", async () => {
+  const f = fake();
+  f.catalog.products.push({
+    id: "unpriced", category_id: "churros", name: "Unpriced churro",
+    unit_total_cents: null, available: false,
+  });
+  const group = f.catalog.combos[0].groups[0];
+  group.options.push({ product_id: "unpriced", unit_total_cents: null });
+  group.allow_repeats = false;
+  await processMessage(f.backend, input("PEDIDO"));
+  await choose(f.backend, f.snapshot, "combo:combo");
+  assert.match(f.snapshot.session.context.prompt!.text, /Unpriced churro — Precio por confirmar · \*No disponible\*/);
+  assert.doesNotMatch(f.snapshot.session.context.prompt!.text, /Agotado/);
+  await choose(f.backend, f.snapshot, "product:cheese");
+  const exhausted = f.snapshot.session.context.prompt!;
+  assert.match(exhausted.text, /Churro de queso — \$5\.00 · \*Ya seleccionado\*/);
+  assert.match(exhausted.text, /Unpriced churro — Precio por confirmar · \*No disponible\*/);
+  assert.doesNotMatch(exhausted.text, /Agotado/);
+  assert.ok(exhausted.choices?.some((c) => c.value === "back"));
+});
+
+test("the drink list sends its poster first and keeps instruction, prices and all choices together", async () => {
   const f = fake();
   for (const [id, name] of [
     ["sprite", "Sprite"],
@@ -1946,18 +2013,27 @@ test("the real drink prompt keeps instruction, prices and all options in one mes
   await processMessage(f.backend, input("PEDIDO"));
   await choose(f.backend, f.snapshot, "combo:combo");
   await choose(f.backend, f.snapshot, "product:cheese");
-  const [reply] = await choose(f.backend, f.snapshot, "product:cheese");
+  const secondChurro = f.snapshot.session.context.prompt!.choices!.find(
+    (c) => c.value === "product:cheese",
+  )!;
+  const inbound = input(secondChurro.id, true);
+  const [reply] = await processMessage(f.backend, inbound);
   const payloads = messagePayloads(
     "+15550000999",
     reply,
     "https://example.test",
   );
-  assert.equal(payloads.length, 1);
-  assert.equal(payloads[0].type, "interactive");
-  assert.equal(payloads[0].image, undefined);
+  assert.equal(payloads.length, 2);
+  assert.equal(payloads[0].type, "image");
+  assert.deepEqual(payloads[0].image, {
+    link: "https://example.test/poster-drink-selection.png",
+  });
+  assert.equal(payloads[1].type, "interactive");
+  assert.equal(reply.image, undefined);
+  assert.equal(reply.introImage, posters.drinks);
   assert.match(reply.text, /Maltín Polar — \$8\.00/);
   assert.match(reply.text, /Sprite — \$1\.00/);
-  const list = payloads[0].interactive as {
+  const list = payloads[1].interactive as {
     header?: unknown;
     body: { text: string };
     action: {
@@ -1980,6 +2056,7 @@ test("the real drink prompt keeps instruction, prices and all options in one mes
   assert.ok(
     list.action.sections[0].rows.every((row) => row.description === undefined),
   );
+  assert.deepEqual(await processMessage(f.backend, inbound), []);
   await choose(f.backend, f.snapshot, "product:sprite");
   assert.ok(
     f.snapshot.session.context.draft?.selections.some(
@@ -1987,6 +2064,7 @@ test("the real drink prompt keeps instruction, prices and all options in one mes
     ),
   );
   assert.match(f.snapshot.session.context.prompt!.text, /salsa/);
+  assert.equal(f.snapshot.session.context.prompt!.introImage, undefined);
 });
 
 test("multiple active orders remain accessible without exposing finished orders", async () => {
@@ -2092,13 +2170,105 @@ test("greetings are anonymous and returning buyers get a distinct welcome", asyn
   assert.match(again.text, /Estamos abiertos/);
 });
 
+test("a cleared chat recovers the welcome through visible native buttons without typing commands", async () => {
+  const f = fake();
+  const [original] = await processMessage(f.backend, input("hola"));
+  // Local WhatsApp history is gone; only the bot's durable session survives.
+  const [notice] = await processMessage(f.backend, input("hola"));
+  assert.deepEqual(notice.choices?.map((c) => c.title), ["Ver opciones", "Inicio"]);
+  assert.deepEqual(f.snapshot.session.context.prompt, original);
+  assert.equal(notice.image, undefined);
+  const payloads = messagePayloads("+15550000999", notice);
+  assert.equal(payloads.length, 1);
+  const payload = payloads[0] as {
+    interactive: { type: string; action: { buttons: { reply: { id: string } }[] } };
+  };
+  assert.equal(payload.interactive.type, "button");
+  assert.equal(payload.interactive.action.buttons.length, 2);
+  const [recovered] = await processMessage(
+    f.backend,
+    input(payload.interactive.action.buttons[0].reply.id, true),
+  );
+  assert.deepEqual(recovered, original);
+  await choose(f.backend, f.snapshot, "new");
+  assert.equal(f.snapshot.session.state, "combo");
+});
+
+test("visible recovery exits preserve a partial draft, existing bag and active orders", async () => {
+  const f = fake();
+  await build(f);
+  await choose(f.backend, f.snapshot, "add");
+  await choose(f.backend, f.snapshot, "combo:combo");
+  await choose(f.backend, f.snapshot, "product:cheese");
+  f.snapshot.orders.push({
+    id: "active-order", order_number: 24, status: "confirmed",
+    kitchen_status: "queued", payment_status: "paid",
+  } as Order);
+  const before = structuredClone(f.snapshot.session.context);
+  const orders = structuredClone(f.snapshot.orders);
+  const state = f.snapshot.session.state;
+  const [notice] = await processMessage(f.backend, input("hola"));
+  assert.equal(notice.choices?.length, 2);
+  const [resumed] = await processMessage(f.backend, input(notice.choices![0].id, true));
+  assert.deepEqual(resumed, before.prompt);
+  assert.deepEqual(f.snapshot.session.context.draft, before.draft);
+  assert.deepEqual(f.snapshot.session.context.items, before.items);
+  const [home] = await processMessage(f.backend, input(notice.choices![1].id, true));
+  assert.equal(f.snapshot.session.state, "welcome");
+  assert.deepEqual(f.snapshot.session.context.draft, before.draft);
+  assert.deepEqual(f.snapshot.session.context.items, before.items);
+  assert.deepEqual(f.snapshot.orders, orders);
+  assert.ok(home.choices?.some((c) => c.value === "bag"));
+  assert.ok(home.choices?.some((c) => c.value === "orders"));
+  await choose(f.backend, f.snapshot, "bag");
+  assert.equal(f.snapshot.session.state, state);
+  assert.deepEqual(f.snapshot.session.context.draft, before.draft);
+});
+
+test("text-entry nudges also offer visible recovery without interpreting buttons as customer data", async () => {
+  const f = fake();
+  await build(f);
+  await choose(f.backend, f.snapshot, "checkout");
+  await choose(f.backend, f.snapshot, "method:zelle");
+  await choose(f.backend, f.snapshot, "paid");
+  const prompt = structuredClone(f.snapshot.session.context.prompt);
+  const [notice] = await processMessage(f.backend, input("hola"));
+  assert.match(notice.text, /nombre completo/);
+  assert.deepEqual(notice.choices?.map((c) => c.title), ["Ver opciones", "Inicio"]);
+  const [resumed] = await processMessage(f.backend, input(notice.choices![0].id, true));
+  assert.deepEqual(resumed, prompt);
+  assert.equal(f.snapshot.session.state, "payer");
+  const [typedLabel] = await processMessage(f.backend, input("Ver opciones"));
+  assert.deepEqual(typedLabel, prompt);
+  assert.equal(f.calls.filter((c) => c.name === "bot_declare_zelle").length, 0);
+  await processMessage(f.backend, input(notice.choices![1].id, true));
+  assert.equal(f.snapshot.session.state, "welcome");
+  assert.equal(f.snapshot.orders[0].status, "awaiting_payment");
+  assert.equal(f.calls.filter((c) => c.name === "bot_declare_zelle").length, 0);
+});
+
+test("recovery navigation obeys session expiry and customer blocking", async () => {
+  const f = fake();
+  await processMessage(f.backend, input("hola"));
+  const [notice] = await processMessage(f.backend, input("hola"));
+  f.snapshot.session.expires_at = new Date(Date.now() - 1000).toISOString();
+  const [restarted] = await processMessage(f.backend, input(notice.choices![0].id, true));
+  assert.match(restarted.text, /Bienvenido/);
+  assert.equal(f.snapshot.session.state, "welcome");
+  f.snapshot.customer.blocked = true;
+  const [blocked] = await processMessage(f.backend, input(notice.choices![0].id, true));
+  assert.match(blocked.text, /No puedes realizar nuevos pedidos/);
+  assert.equal(blocked.choices, undefined);
+  assert.deepEqual(await processMessage(f.backend, input(notice.choices![1].id, true)), []);
+});
+
 test("repeated greetings and off-topic text preserve the original welcome choices without repeating it", async () => {
   const f = fake();
   await processMessage(f.backend, input("hola"));
   const prompt = structuredClone(f.snapshot.session.context.prompt);
   for (const text of ["hola", "¿Qué tal?", "hola!"]) {
     const [reply] = await processMessage(f.backend, input(text));
-    assert.match(reply.text, /opciones del mensaje anterior/);
+    assert.match(reply.text, /Ver opciones/);
     assert.doesNotMatch(reply.text, /Bienvenido|Estamos abiertos/);
     assert.equal(reply.image, undefined);
     assert.deepEqual(f.snapshot.session.context.prompt, prompt);
@@ -2115,7 +2285,7 @@ test("greeting during first or second churro selection cannot restart or discard
     const before = structuredClone(f.snapshot.session.context);
     for (const text of ["hola", "otra cosa"]) {
       const [reply] = await processMessage(f.backend, input(text));
-      assert.match(reply.text, /opciones del mensaje anterior/);
+      assert.match(reply.text, /Ver opciones/);
       assert.equal(reply.image, undefined);
       assert.deepEqual(f.snapshot.session.context.draft, before.draft);
       assert.deepEqual(f.snapshot.session.context.prompt, before.prompt);
@@ -2431,7 +2601,7 @@ test("Atrás is available when choices run out and supports saved legacy return 
   await choose(f.backend, f.snapshot, "product:cheese");
   assert.match(
     f.snapshot.session.context.prompt!.text,
-    /Se agotaron las opciones/,
+    /No quedan opciones/,
   );
   await choose(f.backend, f.snapshot, "back");
   assert.match(f.snapshot.session.context.prompt!.text, /primer churro/);

@@ -37,7 +37,9 @@ async function Content({ params }: { params: Promise<{ token: string }> }) {
     if (error.code === "P0002" || error.code === "P0001") notFound();
     throw new Error(t("orderTrackingIsTemporarilyUnavailable"));
   }
-  return <TrackingView order={record(data)} initialNow={Date.now()} />;
+  return (
+    <TrackingView order={record(data)} token={token} initialNow={Date.now()} />
+  );
 }
 export default function TrackingPage(props: {
   params: Promise<{ token: string }>;

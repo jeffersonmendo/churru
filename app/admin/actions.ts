@@ -20,6 +20,7 @@ import {
   operationFeedback,
 } from "@/lib/admin/validation";
 import type { Json } from "@/lib/database.types";
+import { scheduleNotifications } from "@/bot/notification-kick";
 export type CommandResult = {
   ok: boolean;
   error?: string;
@@ -95,6 +96,7 @@ export async function executeOperation(
       error: t(operationErrorKey(result.error)),
     };
   revalidatePath("/[locale]/admin", "layout");
+  scheduleNotifications();
   return { ok: true, data: result.data };
 }
 export async function quoteManualOrder(items: unknown): Promise<CommandResult> {
@@ -162,6 +164,7 @@ export async function createManualOrder(
     };
   }
   revalidatePath("/[locale]/admin", "layout");
+  scheduleNotifications();
   return { ok: true, data: result.data };
 }
 

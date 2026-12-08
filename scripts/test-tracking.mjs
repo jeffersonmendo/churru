@@ -308,6 +308,89 @@ try {
     "width",
     "32px",
   );
+  await expect(page.locator("#rating")).toHaveCount(0);
+  // Advance only the disposable order's delivery time. The live page must reveal
+  // the card on its next refresh, without a restart or a manual navigation.
+  sql(
+    `update churru_private.orders set delivered_at=now()-interval '4 minutes 59 seconds' where id='${orderId}';`,
+  );
+  await page.reload();
+  await expect(page.locator("#rating")).toHaveCount(0);
+  await expect(page.locator("#rating")).toBeVisible({ timeout: 22000 });
+  await page.goto(`${origin}/es/track/${token}#rating`);
+  const experience = page.locator('[aria-labelledby="rating-experience"]');
+  const taste = page.locator('[aria-labelledby="rating-taste"]');
+  const submitRating = page.getByRole("button", {
+    name: "Enviar mi calificación",
+    exact: true,
+  });
+  await expect(submitRating).toBeDisabled();
+  await experience
+    .getByRole("button", { name: "5 de 5 · Excelente", exact: true })
+    .click();
+  await expect(submitRating).toBeDisabled();
+  await taste
+    .getByRole("button", { name: "4 de 5 · Buena", exact: true })
+    .click();
+  await expect(submitRating).toBeEnabled();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  await page.screenshot({
+    path: join(screenshots, "rating-mobile.png"),
+    fullPage: true,
+  });
+  // Reproduce Funnel/mobile topology: only Next is reachable by the browser;
+  // Supabase's loopback URL is reachable by the app server, not the customer.
+  let directFeedbackRequests = 0;
+  await page.route(`${state.API_URL}/**`, (route) => {
+    if (route.request().url().includes("/rpc/submit_order_feedback"))
+      directFeedbackRequests++;
+    return route.abort();
+  });
+  // A failed same-origin action must leave the scores available for a retry.
+  let failAction = true;
+  await page.route(`${origin}/**`, (route) => {
+    if (
+      route.request().method() === "POST" &&
+      route.request().headers()["next-action"] &&
+      failAction
+    ) {
+      failAction = false;
+      return route.abort();
+    }
+    return route.continue();
+  });
+  await submitRating.click();
+  await expect(page.locator("#rating").getByRole("alert")).toContainText(
+    "No pudimos guardar tu calificación",
+  );
+  await expect(
+    experience.getByRole("button", { name: "5 de 5 · Excelente", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await submitRating.click();
+  await expect(
+    page.getByRole("heading", { name: "¡Gracias por calificarnos!" }),
+  ).toBeVisible();
+  await expect(page.locator("#rating")).toContainText(
+    "Experiencia: 5/5 · Sabor: 4/5",
+  );
+  expect(
+    directFeedbackRequests,
+    "Customer browsers must not call an internal Supabase URL to save ratings",
+  ).toBe(0);
+  expect(
+    sql(
+      `select ob.status from churru_private.notification_outbox ob join churru_private.order_events e on e.id=ob.event_id where e.order_id='${orderId}' and e.event_type='feedback_requested';`,
+    ),
+  ).toBe("skipped");
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "¡Gracias por calificarnos!" }),
+  ).toBeVisible();
+  await expect(submitRating).toHaveCount(0);
   // Exercise the payment-brand presentation on the disposable fixture only.
   sql(
     `update churru_private.orders set payment_method='zelle' where id='${orderId}';`,
@@ -336,6 +419,9 @@ try {
     page.getByRole("heading", { name: "Enjoy your Churru!" }),
   ).toBeVisible();
   await expect(page.locator("time").first()).toContainText(/AM|PM/);
+  await expect(
+    page.getByRole("heading", { name: "Thank you for rating us!" }),
+  ).toBeVisible();
   sql(
     `update churru_private.tracking_tokens set revoked_at=now() where order_id='${orderId}';`,
   );
@@ -345,7 +431,7 @@ try {
   ).toBeVisible();
   expect(errors).toEqual([]);
   console.log(
-    "Tracking browser QA passed: mobile/desktop, photos and fallback, AM/PM, countdown and delay, all stages, automatic updates, completed order, no redundant event history and stacked products, English and revoked bearer.",
+    "Tracking browser QA passed: mobile/desktop, photos and fallback, AM/PM, countdown and delay, all stages, automatic updates, completed order, automatic five-minute feedback card, network retry, shared rating persistence and reminder cancellation, no redundant event history and stacked products, English and revoked bearer.",
   );
   console.log(`Screenshots: ${screenshots}`);
 } finally {

@@ -85,6 +85,9 @@ costs, tracking policy, and payment instructions. Catalog changes do not rewrite
 - `create_cart`: temporary one-hour web handoff; **does not reserve stock**.
 - `get_order_tracking`: bearer-scoped, expiry/revocation-checked public projection;
   no phone, payer name, bank instructions, internal notes, or costs.
+- `submit_order_feedback`: bearer-scoped write of two immutable 1–5 scores for a
+  completed order, available five minutes after delivery. It shares chat feedback,
+  cancels unsent reminders and never grants direct table access.
 
 ### Bot and workers (`service_role` only)
 
@@ -275,7 +278,10 @@ PostgREST container environment. The HTTP smoke test verifies this boundary.
 `churru-expire-reservations` runs every minute via pg_cron, without storing HTTP
 credentials in SQL. Monitor `cron.job_run_details` for failures. A large backlog is
 processed in batches of 100; call the worker RPC again or increase the bounded
-limit (maximum 1000) if needed. Schedule/run the WhatsApp outbox worker externally.
+limit (maximum 1000) if needed. The WhatsApp outbox dispatcher now runs inside
+Next.js during `pnpm run dev/start`, with post-commit delivery kicks. Serverless
+Vercel deployments use the authenticated scheduled route for unattended work;
+see [Notification runtime](whatsapp-bot.md#notification-runtime).
 
 ### First owner
 

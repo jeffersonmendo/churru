@@ -30,6 +30,15 @@ bun dev
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
+With WhatsApp credentials configured, `pnpm run dev` (or `pnpm run build` followed
+by `pnpm run start`) also runs notification delivery inside the Next.js server.
+No second terminal or worker application is required. Admin changes trigger an
+immediate post-commit delivery attempt; the server polls the durable outbox for
+scheduled surveys and retries. Builds do not send notifications. Set
+`WHATSAPP_NOTIFICATIONS_ENABLED=false` for tests or console-only development.
+Serverless Vercel deployments additionally need the authenticated scheduled
+endpoint described in [the bot deployment guide](docs/whatsapp-bot.md#notification-runtime).
+
 You can start editing the page by modifying `app/[locale]/page.tsx`. The page auto-updates as you edit the file.
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
