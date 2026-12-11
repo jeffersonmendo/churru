@@ -1,7 +1,7 @@
 // Local, disposable PostgreSQL only. Never reset or populate the working DB.
 import { before, after, test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { resolve } from "node:path";
@@ -491,6 +491,54 @@ test("real RPC flow: web handoff retains bag and requires current price approval
   sql(
     "update churru_private.products set sale_price_cents=500 where sku='DR-COKE';",
   );
+});
+
+test("web references expire before first claim, bind one customer and atomically create only one order", async () => {
+  const phone = "+15550000751";
+  const otherPhone = "+15550000752";
+  const expiredToken = randomBytes(32).toString("base64url");
+  const token = randomBytes(32).toString("base64url");
+  const items = cartItems();
+  await send(phone,"hola");
+  await send(otherPhone,"hola");
+  await backend.rpc("create_cart",{p_token:expiredToken,p_items:json(items)});
+  sql(`update churru_private.carts set expires_at=now()-interval '1 minute' where token_hash=churru_private.validate_token(${literal(expiredToken)});`);
+  await assert.rejects(backend.rpc("bot_claim_cart",{p_phone:phone,p_token:expiredToken}),/Cart expired/);
+  const expiredReply = await send(phone,`Continuar ${expiredToken}`);
+  assert.match(expiredReply[0].text,/referencia venció/);
+  assert.equal((await snapshot(phone)).orders.length,0);
+  await backend.rpc("create_cart",{p_token:token,p_items:json(items)});
+  await send(phone,`Continuar ${token}`);
+  assert.equal((await snapshot(phone)).session.context.webCartToken,token);
+  await send(phone,"Continuar al pago");
+  assert.equal((await snapshot(phone)).session.state,"method","Ordinary payment navigation is not parsed as a cart reference");
+  await assert.rejects(backend.rpc("bot_claim_cart",{p_phone:otherPhone,p_token:token}),/Cart unavailable/);
+  const quote = await backend.rpc("quote_cart",{p_items:json(items)}) as {fingerprint:string};
+  // Once transferred into chat, the reference TTL does not end that checkout.
+  sql(`update churru_private.carts set expires_at=now()-interval '1 minute' where token_hash=churru_private.validate_token(${literal(token)});`);
+  const args = {p_phone:phone,p_cart_token:token,p_items:json(items),p_quote_fingerprint:quote.fingerprint,p_payment_method:"cash",p_tracking_token:randomBytes(32).toString("base64url")};
+  const concurrentCheckout = (key: string) => new Promise<{order_id:string}>((resolve,reject) => {
+    const child = spawn("docker",["exec","-i",container,"psql","-X","-U","postgres","-d",database,"-v","ON_ERROR_STOP=1","-Atq"]);
+    let output = ""; let errors = "";
+    child.stdout.on("data",(chunk) => { output += String(chunk); });
+    child.stderr.on("data",(chunk) => { errors += String(chunk); });
+    child.on("error",reject);
+    child.on("close",(code) => { if(code !== 0) reject(new Error(errors)); else { try { resolve(JSON.parse(output.trim())); } catch(error) { reject(error); } } });
+    const parameters = Object.entries({...args,p_key:key}).map(([name,value]) => `${name} => ${literal(value)}`).join(",");
+    // Independent database connections genuinely race on the same cart row.
+    child.stdin.end(`set role service_role; set request.jwt.claims='{"role":"service_role"}'; begin; select api.bot_checkout_cart(${parameters}); select pg_sleep(0.2); commit;`);
+  });
+  const [one,two] = await Promise.all([concurrentCheckout(`web-one:${randomUUID()}`),concurrentCheckout(`web-two:${randomUUID()}`)]);
+  assert.equal(one.order_id,two.order_id);
+  assert.equal((await snapshot(phone)).orders.length,1);
+  const recovered = await backend.rpc("bot_claim_cart",{p_phone:phone,p_token:token}) as {order_id:string};
+  assert.equal(recovered.order_id,one.order_id);
+  const repeats = await send(phone,`Continuar ${token}`);
+  assert.match(repeats[0].text,/Pedido #/);
+  assert.equal((await snapshot(phone)).orders.length,1);
+  assert.equal((await snapshot(phone)).session.context.items?.length,1,"Reopening an existing order does not destroy an unfinished bag");
+  await assert.rejects(backend.rpc("bot_checkout_cart",{...args,p_phone:otherPhone,p_key:`wrong-owner:${randomUUID()}`}),/Cart unavailable/);
+  assert.equal(sql("select has_function_privilege('anon','api.bot_checkout_cart(text,text,text,jsonb,text,text,text)','execute');"),"f");
 });
 
 test("real worker renders notifications and records provider IDs without contacting WhatsApp", async () => {

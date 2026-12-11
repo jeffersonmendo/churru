@@ -1,6 +1,4 @@
-import { useTranslations } from "next-intl";
-
+import { redirect } from "next/navigation";
 export default function CreateCombo() {
-  const t = useTranslations("App");
-  return <div>{t("createCombo")}</div>;
+  redirect("/combo-personal");
 }

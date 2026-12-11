@@ -36,7 +36,12 @@ for (const [locale, messages] of Object.entries({ en, es })) {
       }),
     );
     assert.equal((html.match(/role="menuitemradio"/g) ?? []).length, 3);
-    for (const key of ["appearance", "themeLight", "themeDark", "themeSystem"] as const)
+    for (const key of [
+      "appearance",
+      "themeLight",
+      "themeDark",
+      "themeSystem",
+    ] as const)
       assert.ok(html.includes(messages.App[key]), key);
   });
 }
@@ -63,4 +68,29 @@ test("theme provider emits the initial theme script without hiding its children"
   assert.ok(html.includes("<script"));
   assert.ok(html.includes("prefers-color-scheme"));
   assert.ok(html.includes("<main>Workspace</main>"));
+});
+
+test("client provider remount makes the already-executed bootstrap inert without hiding content", () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", {
+    value: {},
+    configurable: true,
+  });
+  try {
+    const html = renderToStaticMarkup(
+      createElement(ThemeProvider, {
+        attribute: "class",
+        defaultTheme: "system",
+        enableSystem: true,
+        scriptProps: { nonce: "test-nonce" },
+        children: createElement("main", null, "Workspace"),
+      }),
+    );
+    assert.ok(html.includes('type="application/x-next-themes"'));
+    assert.ok(html.includes("prefers-color-scheme"));
+    assert.ok(html.includes("<main>Workspace</main>"));
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "window", previous);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
 });

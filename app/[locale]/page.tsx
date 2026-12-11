@@ -1,6 +1,9 @@
-import { useTranslations } from "next-intl";
-
+import { Suspense } from "react";
+import { Landing, StoreLoading } from "@/components/storefront/landing";
 export default function Home() {
-  const t = useTranslations("App");
-  return <div>{t("home")}</div>;
+  return (
+    <Suspense fallback={<StoreLoading />}>
+      <Landing />
+    </Suspense>
+  );
 }

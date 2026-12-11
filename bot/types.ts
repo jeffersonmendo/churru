@@ -152,6 +152,7 @@ export interface Context {
   itemIndex?: number;
   editingIndex?: number;
   pendingCartToken?: string;
+  webCartToken?: string;
   quote?: Quote;
   source?: "web" | "whatsapp";
   orderId?: string;

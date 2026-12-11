@@ -22,7 +22,10 @@ try {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (message) => {
-      if (message.type() === "error" && /hydrat/i.test(message.text()))
+      if (
+        message.type() === "error" &&
+        /hydrat|Encountered a script tag/i.test(message.text())
+      )
         errors.push(message.text());
     });
     const toggleName = locale === "es" ? "Cambiar tema" : "Change theme";
@@ -75,6 +78,12 @@ try {
     await expect(root).toHaveClass(/dark/);
     await choose(locale === "es" ? "Claro" : "Light");
     await expect(secondPage.locator("html")).not.toHaveClass(/dark/);
+    // Changing root locale remounts the provider on the client. Theme switching
+    // alone used to pass while the executable bootstrap script warned here.
+    await page.locator('a[href="/"]').click();
+    await page.waitForURL(`${origin}/`);
+    await page.locator(".store-header nav button").first().click();
+    await expect(root).toHaveAttribute("lang", locale === "es" ? "en" : "es");
     expect(errors).toEqual([]);
     console.log(
       `Theme switching, persistence, system preference, and cross-tab sync passed (${locale}).`,

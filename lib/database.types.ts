@@ -335,6 +335,10 @@ export type Database = {
         };
         Returns: Json;
       };
+      bot_checkout_cart: {
+        Args: { p_key: string; p_phone: string; p_cart_token: string; p_items: Json; p_quote_fingerprint: string; p_payment_method: string; p_tracking_token: string };
+        Returns: Json;
+      };
       bot_claim_cart: {
         Args: { p_phone: string; p_token: string };
         Returns: Json;

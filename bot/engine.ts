@@ -65,6 +65,8 @@ export async function advance(
   snapshot: Snapshot,
   token: string,
 ): Promise<Turn> {
+  // Support the short storefront message while retaining existing references.
+  input = { ...input, text: input.text.trim().replace(/^Continuar\s+([A-Za-z0-9_-]{43,128})$/i, "CHURRU:$1") };
   const expired = Date.parse(snapshot.session.expires_at) <= Date.now();
   const context: Context = expired
     ? {}
@@ -1018,7 +1020,7 @@ export async function advance(
     ].includes(value ?? "") ||
     input.text.startsWith("CHURRU:")
   ) {
-    if (menu.business.status !== "open" || snapshot.customer.blocked)
+    if ((menu.business.status !== "open" && !input.text.startsWith("CHURRU:") && value !== "import_bag") || snapshot.customer.blocked)
       return welcome();
     if (value === "repeat" && !snapshot.last_order_items.length)
       return say(
@@ -1040,6 +1042,19 @@ export async function advance(
           ],
           "welcome",
         );
+      try {
+        const existing = await rpc<{ order_id?: string; order_number?: number }>("bot_claim_cart", { p_phone: input.phone, p_token: match[1] });
+        if (existing.order_id) {
+          const order = snapshot.orders.find((o) => o.id === existing.order_id);
+          if (order && (active(order) || recoverablePayment(order))) { selectOrder(order); return showOrder(order); }
+          return say(`Esta referencia ya se utilizó para el pedido #${displayOrderNumber(existing.order_number ?? 0)}. No se creará otro pedido.`, [["orders", "Mis pedidos"], ["new", "Nuevo pedido"]], "welcome");
+        }
+      } catch (error) {
+        if (!(error instanceof RpcError)) throw error;
+        delete context.pendingCartToken;
+        return say("La referencia venció o no está disponible. Vuelve a la web para continuar con tu bolsa o inicia un pedido aquí.", [["new", "Nuevo pedido"], ["home", "Inicio"]], "welcome");
+      }
+      if (menu.business.status !== "open") return welcome();
       context.pendingCartToken = match[1];
     }
     if (
@@ -1066,6 +1081,7 @@ export async function advance(
     if (value === "new" || value === "replace_bag") {
       context.items = [];
       context.source = "whatsapp";
+      delete context.webCartToken;
       delete context.draft;
       delete context.editingIndex;
       delete context.orderId;
@@ -1079,10 +1095,16 @@ export async function advance(
     try {
       if (input.text.startsWith("CHURRU:") || value === "import_bag") {
         if (!context.pendingCartToken) return welcome();
-        const claimed = await rpc<{ items: Item[]; needs_revision: boolean }>(
+        const claimed = await rpc<{ items: Item[]; needs_revision: boolean; order_id?: string; order_number?: number }>(
           "bot_claim_cart",
           { p_phone: input.phone, p_token: context.pendingCartToken },
         );
+        if (claimed.order_id) {
+          const order = snapshot.orders.find((o) => o.id === claimed.order_id);
+          if (order) { selectOrder(order); return showOrder(order); }
+          return say("Esta referencia ya tiene un pedido. Consulta tus pedidos para continuar.", [["orders", "Mis pedidos"]], "welcome");
+        }
+        context.webCartToken = context.pendingCartToken;
         delete context.pendingCartToken;
         delete context.draft;
         delete context.editingIndex;
@@ -1099,6 +1121,7 @@ export async function advance(
       if (value === "repeat" || value === "replace_repeat") {
         context.items = structuredClone(snapshot.last_order_items);
         context.source = "whatsapp";
+        delete context.webCartToken;
         delete context.draft;
         delete context.editingIndex;
         delete context.orderId;
@@ -1282,15 +1305,17 @@ export async function advance(
         [["bag", "Revisar pedido"]],
         "welcome",
       );
-    const result = await rpc<{ order_id: string }>("bot_create_order", {
+    const orderArgs = {
       p_key: key("order"),
       p_phone: input.phone,
       p_items: json(context.items),
       p_quote_fingerprint: context.quote.fingerprint,
       p_payment_method: value.slice(7),
       p_tracking_token: token,
-      p_source: context.source ?? "whatsapp",
-    });
+    };
+    const result = context.webCartToken
+      ? await rpc<{ order_id: string }>("bot_checkout_cart", { ...orderArgs, p_cart_token: context.webCartToken })
+      : await rpc<{ order_id: string }>("bot_create_order", { ...orderArgs, p_source: context.source ?? "whatsapp" });
     context.orderId = result.order_id;
     context.items = [];
     delete context.quote;
