@@ -5,7 +5,6 @@ import Link from "next/link";
 import { type AdminData } from "@/lib/admin/data";
 import {
   rows,
-  record,
   text,
   number,
   dollars,
@@ -23,7 +22,7 @@ import { OperationDialog } from "./operation-dialog";
 import { ManualOrder } from "./manual-order";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
-import { KitchenCapacity, OrderBoard } from "./order-board";
+import { OrderBoard } from "./order-board";
 import { OrderTableActions } from "./order-actions";
 
 const orderColumns: Column[] = [
@@ -259,7 +258,7 @@ export function OperationsView({ data }: { data: AdminData }) {
             <DataTable
               data={data.records}
               columns={[
-                { key: "order_number", label: t("order") },
+                { key: "order_number", label: t("order"), kind: "order" },
                 { key: "kitchen_status", label: t("kitchen"), kind: "status" },
                 { key: "vehicle_description", label: t("vehicle") },
                 { key: "arrived_at", label: t("arrived"), kind: "date" },
@@ -309,10 +308,6 @@ function Kitchen({ data }: { data: AdminData }) {
       <PageHeading
         title={t("sectionKitchenTitle")}
         description={t("sectionKitchenDescription")}
-      />
-      <KitchenCapacity
-        orders={data.records}
-        capacity={record(data.extra.capacity)}
       />
       <OrderBoard
         orders={data.records}

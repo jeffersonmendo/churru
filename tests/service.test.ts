@@ -8,6 +8,10 @@ import {
   pendingDeclarations,
   serviceLane,
   serviceStageAction,
+  orderCardComponents,
+  reportableIssueKinds,
+  serviceIssueFocus,
+  orderCardPresentation,
 } from "../lib/admin/service";
 import {
   createLiveRefresh,
@@ -17,6 +21,183 @@ import { canAccess, homeFor } from "../lib/admin/navigation";
 import { validateOperation } from "../lib/admin/validation";
 import { statusTone } from "../lib/admin/status";
 import { operationErrorKey } from "../lib/admin/order-errors";
+
+test("report types follow payment and pickup stages rather than appearing on every order", () => {
+  assert.deepEqual(
+    reportableIssueKinds({
+      status: "confirmed",
+      payment_method: "zelle",
+      kitchen_status: "preparing",
+    }),
+    ["order_delay", "preparation_issue", "other"],
+  );
+  assert.deepEqual(
+    reportableIssueKinds({
+      status: "confirmed",
+      payment_method: "zelle",
+      kitchen_status: "ready",
+    }),
+    [
+      "vehicle_color",
+      "vehicle_model",
+      "vehicle_details",
+      "order_delay",
+      "pickup_issue",
+      "other",
+    ],
+  );
+  assert.deepEqual(
+    reportableIssueKinds({
+      status: "confirmed",
+      kitchen_status: "ready",
+      arrived_at: "now",
+    }),
+    [
+      "vehicle_color",
+      "vehicle_model",
+      "vehicle_details",
+      "order_delay",
+      "pickup_issue",
+      "other",
+    ],
+  );
+  for (const payment_method of ["cash", "zelle"])
+    for (const [kitchen_status, expected] of [
+      ["queued", ["order_delay", "preparation_issue", "other"]],
+      ["preparing", ["order_delay", "preparation_issue", "other"]],
+      ["packing", ["order_delay", "packing_issue", "other"]],
+    ] as const)
+      assert.deepEqual(
+        reportableIssueKinds({
+          status: "confirmed",
+          kitchen_status,
+          payment_method,
+        }),
+        expected,
+      );
+  for (const status of ["awaiting_payment", "payment_review", "expired"]) {
+    const order = { status, payment_method: "zelle" };
+    assert.ok(reportableIssueKinds(order).includes("payment_missing"));
+    assert.equal(reportableIssueKinds(order).includes("payer_request"), false);
+    assert.ok(
+      reportableIssueKinds({
+        ...order,
+        declarations: [{ status: "pending" }],
+      }).includes("payer_request"),
+    );
+  }
+  assert.deepEqual(
+    reportableIssueKinds({ status: "payment_review", payment_method: "cash" }),
+    ["other"],
+  );
+  assert.deepEqual(
+    reportableIssueKinds({ status: "completed", payment_method: "zelle" }),
+    ["other"],
+  );
+});
+
+test("service card contents hide packaging and order churros, drinks and sauces without mutating inventory", () => {
+  const order = {
+    components: [
+      { id: "bag", category: "packaging", quantity: 1 },
+      { id: "sauce", category: "sauces", quantity: 2 },
+      { id: "drink", category: "drinks", quantity: 1 },
+      { id: "churro", category: "churros", quantity: 2 },
+      { id: "foil", category_slug: "packaging", quantity: 1 },
+    ],
+  };
+  const original = structuredClone(order);
+  assert.deepEqual(
+    orderCardComponents(order).map((component) => component.id),
+    ["churro", "drink", "sauce"],
+  );
+  assert.deepEqual(order, original);
+});
+
+test("the issue focus chooses one real action and recognizes a customer's supplement notice", () => {
+  const base = {
+    status: "payment_review",
+    payment_method: "zelle",
+    issues: [{ id: "issue", kind: "underpayment" }],
+  };
+  assert.equal(serviceIssueFocus(base)?.mode, "wait");
+  assert.equal(
+    serviceIssueFocus({
+      ...base,
+      declarations: [{ id: "supplement", status: "pending" }],
+    })?.mode,
+    "workflow",
+  );
+  assert.equal(
+    serviceIssueFocus({
+      ...base,
+      issues: [
+        {
+          id: "issue",
+          kind: "underpayment",
+          customer_response: "payment_sent",
+          responded_at: "now",
+        },
+      ],
+    })?.mode,
+    "workflow",
+  );
+  assert.equal(
+    serviceIssueFocus({
+      ...base,
+      status: "confirmed",
+      kitchen_status: "preparing",
+    }),
+    undefined,
+  );
+  assert.equal(
+    serviceIssueFocus({
+      status: "confirmed",
+      kitchen_status: "ready",
+      arrived_at: "now",
+      issues: [{ id: "vehicle", kind: "vehicle_color", responded_at: "now" }],
+    })?.mode,
+    "resolve",
+  );
+  assert.equal(
+    serviceIssueFocus({
+      status: "confirmed",
+      kitchen_status: "ready",
+      arrived_at: "now",
+      issues: [{ id: "vehicle", kind: "vehicle_color" }],
+    })?.mode,
+    "wait",
+  );
+  for (const kind of [
+    "order_delay",
+    "preparation_issue",
+    "packing_issue",
+    "pickup_issue",
+  ])
+    assert.equal(
+      serviceIssueFocus({
+        status: "confirmed",
+        kitchen_status: "preparing",
+        issues: [{ id: "operational", kind }],
+      })?.mode,
+      "resolve",
+    );
+  assert.equal(
+    serviceIssueFocus({
+      status: "confirmed",
+      kitchen_status: "ready",
+      issues: [{ id: "vehicle", kind: "vehicle_color" }],
+    })?.mode,
+    "wait",
+  );
+  assert.equal(
+    serviceIssueFocus({
+      ...base,
+      issues: [{ id: "done", kind: "other", resolved_at: "now" }],
+    }),
+    undefined,
+  );
+});
 
 test("service is the administrator home without granting restricted staff access", () => {
   for (const role of ["owner", "admin"] as const) {
@@ -347,4 +528,33 @@ test("a paid order in review resolves review instead of requesting a zero-value 
     "verify",
   );
   assert.equal(transferAction({ ...paid, status: "confirmed" }), null);
+});
+
+test("card content and clocks are specific to the current stage", () => {
+  for (const [lane, products, payment, customer, clock] of [
+    ["confirmation", false, true, true, "received"],
+    ["queued", false, false, true, "accepted"],
+    ["preparing", true, false, true, "preparing"],
+    ["packing", true, false, true, "packing"],
+    ["ready", false, true, true, "ready"],
+  ] as const) {
+    const view = orderCardPresentation({
+      status: lane === "confirmation" ? "payment_review" : "confirmed",
+      kitchen_status: lane,
+      created_at: "received",
+      accepted_at: "accepted",
+      preparation_started_at: "preparing",
+      packing_at: "packing",
+      ready_at: "ready",
+    });
+    assert.deepEqual(view, { lane, products, payment, customer, clock });
+  }
+  assert.equal(
+    orderCardPresentation({
+      status: "confirmed",
+      kitchen_status: "preparing",
+      created_at: "old",
+    }).clock,
+    "",
+  );
 });

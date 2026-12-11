@@ -3,9 +3,11 @@ import {
   phoneParts,
   internationalPhone,
 } from "../lib/admin/phone";
+import { selectIcon } from "../components/admin/select-icons";
+import { FormField } from "../components/admin/controls";
 import { operationSpec } from "../lib/admin/operations";
 import { issuePreview } from "../lib/order-issues";
-import { fieldPlaceholder } from "../lib/admin/field-help";
+import { fieldHelp, fieldPlaceholder } from "../lib/admin/field-help";
 import {
   fieldInputAttributes,
   acceptsNumericInput,
@@ -43,13 +45,43 @@ import {
 } from "../lib/admin/validation";
 import { canAccess, homeFor } from "../lib/admin/navigation";
 import {
-  usesSheet,
+  usesLongForm,
+  fieldRows,
   visibleFields,
   operationPrerequisite,
 } from "../lib/admin/form-layout";
 import { operations, type Operation } from "../lib/admin/operations";
 import { manualOrderErrorKey } from "../lib/admin/order-errors";
 const uuid = "a0000000-0000-4000-8000-000000000001";
+test("resolving an issue requires no written explanation but preserves optional notes", () => {
+  assert.equal(
+    operationSpec("resolveIssue").fields.find(
+      (field) => field.key === "p_resolution",
+    )?.required,
+    false,
+  );
+  for (const p_resolution of [undefined, null, ""]) {
+    const parsed = validateOperation("resolveIssue", {
+      p_issue: uuid,
+      p_resolution,
+    });
+    assert.ok(parsed.success);
+    const args = rpcArguments(
+      "resolveIssue",
+      parsed.data,
+      "resolve-without-note",
+    );
+    assert.equal(args.p_issue, uuid);
+    assert.equal(args.p_resolution, undefined);
+  }
+  const parsed = validateOperation("resolveIssue", {
+    p_issue: uuid,
+    p_resolution: "  Checked at pickup  ",
+  });
+  assert.ok(parsed.success);
+  assert.equal(parsed.data.p_resolution, "Checked at pickup");
+  assert.equal(validateOperation("resolveIssue", {}).success, false);
+});
 test("standard issue reports require no prose; other and received amounts are conditional", () => {
   for (const p_kind of [
     "payer_request",
@@ -629,7 +661,7 @@ test("nonexistent California daylight-saving times are rejected", () => {
   assert.throws(() => californiaTimeToISO("2026-03-08T02:30"));
 });
 
-test("flat forms include every visible field once, with its own help text", () => {
+test("flat forms include every visible field once without requiring filler help", () => {
   for (const operation of Object.keys(operations) as Operation[]) {
     const values = { p_declaration: uuid };
     const fields = visibleFields(operation, values);
@@ -647,19 +679,14 @@ test("flat forms include every visible field once, with its own help text", () =
         .map((field) => field.key),
       operation,
     );
-    for (const field of fields)
-      assert.ok(
-        field.help?.length,
-        `${operation}.${field.key} needs a useful description`,
-      );
   }
 });
 
 test("overlay size follows form content without introducing sections or steps", () => {
-  assert.equal(usesSheet("product"), true);
-  assert.equal(usesSheet("category"), false);
-  assert.equal(usesSheet("payment"), false);
-  assert.equal(usesSheet("payment", { p_declaration: uuid }), true);
+  assert.equal(usesLongForm("product"), true);
+  assert.equal(usesLongForm("category"), false);
+  assert.equal(usesLongForm("payment"), false);
+  assert.equal(usesLongForm("payment", { p_declaration: uuid }), true);
   assert.deepEqual(
     visibleFields("payment", {}).map((field) => field.key),
     ["p_amount_cents"],
@@ -1385,4 +1412,103 @@ test("combo price adjustment accepts signed percentages without changing product
     ),
     false,
   );
+});
+
+test("simple fields rely on labels and placeholders; risky fields retain guidance", () => {
+  for (const key of [
+    "name",
+    "p_name",
+    "p_kind",
+    "email",
+    "phone",
+    "description",
+    "p_internal_note",
+    "p_amount_cents",
+  ]) {
+    assert.equal(fieldHelp({ key, label: key }), undefined, key);
+  }
+  assert.ok(fieldHelp({ key: "tax_reserve_bps", label: "Tax reserve" }));
+  assert.ok(fieldHelp({ key: "p_policy_exception", label: "Exception" }));
+  assert.equal(fieldHelp({ key: "sku", label: "SKU", help: "" }), undefined);
+  for (const operation of [
+    "issue",
+    "product",
+    "category",
+    "supplier",
+    "resolveIssue",
+  ] as const)
+    assert.equal(operationSpec(operation).description, "", operation);
+  assert.match(
+    operationSpec("issue").fields.find((f) => f.key === "p_received_cents")!
+      .help!,
+    /Verified.*Record payment/,
+  );
+});
+
+test("form rows pair adjacent compact fields without leaving orphaned half-width controls", () => {
+  const fields = visibleFields("category", {});
+  assert.deepEqual(
+    fieldRows(fields).map((row) => row.map((f) => f.key)),
+    [["p_name", "p_slug"], ["p_sort_order"]],
+  );
+  assert.deepEqual(
+    fieldRows(visibleFields("issue", {})).map((row) => row.map((f) => f.key)),
+    [["p_kind"], ["p_internal_note"]],
+  );
+  assert.deepEqual(
+    fieldRows(visibleFields("issue", { p_kind: "underpayment" })).map((row) =>
+      row.map((f) => f.key),
+    ),
+    [["p_kind", "p_received_cents"], ["p_internal_note"]],
+  );
+  assert.deepEqual(
+    fieldRows(visibleFields("payment", {})).map((row) => row.map((f) => f.key)),
+    [["p_amount_cents"]],
+  );
+  for (const operation of Object.keys(operations) as Operation[]) {
+    const visible = visibleFields(operation, {});
+    const rows = fieldRows(visible);
+    assert.deepEqual(rows.flat(), visible);
+    assert.ok(rows.every((row) => row.length === 1 || row.length === 2));
+  }
+});
+
+test("each order issue has a distinct icon independent of the translated label", () => {
+  const options = operationSpec("issue").fields.find(
+    (f) => f.key === "p_kind",
+  )!.options!;
+  const icons = options.map((option) =>
+    selectIcon(option.value, "Tipo de incidencia"),
+  );
+  assert.equal(new Set(icons).size, options.length);
+  for (const option of options)
+    assert.equal(
+      selectIcon(option.value, "Issue type"),
+      selectIcon(option.value, "Tipo de incidencia"),
+    );
+});
+
+test("form controls keep feedback with the input and omit empty descriptions", () => {
+  const renderField = (key: string, error?: string) =>
+    renderMarkup(
+      createElement(NextIntlClientProvider, {
+        locale: "en",
+        messages,
+        timeZone: "America/Los_Angeles",
+        children: createElement(FormField, {
+          spec: { key, label: key, required: true },
+          value: "",
+          onChange() {},
+          error,
+        }),
+      }),
+    );
+  const simple = renderField("name");
+  assert.doesNotMatch(simple, /data-slot="field-description"|aria-describedby/);
+  assert.match(simple, /placeholder="e.g. Cheese churro"/);
+  const error = renderField("name", "Name is required");
+  assert.match(error, /aria-describedby="[^"]+-error"/);
+  assert.match(error, /data-slot="field-content"/);
+  assert.match(error, /Name is required/);
+  assert.match(renderField("sku"), /data-slot="field-description"/);
 });

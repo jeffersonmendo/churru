@@ -3,8 +3,7 @@ import { useCopy } from "@/i18n/use-copy";
 
 import { useTranslations } from "next-intl";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { useTransition } from "react";
+import { usePathname } from "next/navigation";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   DashboardSquare01Icon,
@@ -23,7 +22,6 @@ import {
   Notification01Icon,
   Settings01Icon,
   Clock01Icon,
-  RefreshIcon,
   Menu01Icon,
 } from "@hugeicons/core-free-icons";
 import {
@@ -43,7 +41,6 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
 import {
   sections,
   sectionHref,
@@ -52,9 +49,7 @@ import {
   type StaffRole,
 } from "@/lib/admin/navigation";
 import { AccountMenu } from "./account-menu";
-import { CaliforniaClock } from "./california-clock";
 import { BusinessStatus } from "./business-status";
-import { ModeToggle } from "@/components/mode-toggle";
 import Image from "next/image";
 const icons = [
   KitchenUtensilsIcon,
@@ -156,11 +151,8 @@ export function AdminShell({
   role: StaffRole;
   businessStatus: string | null;
 }) {
-  const copy = useCopy();
   const t = useTranslations("App");
   const path = usePathname();
-  const router = useRouter();
-  const [pending, startTransition] = useTransition();
   const section = sections.find((s) =>
     s.key === "dashboard"
       ? path === "/admin"
@@ -228,14 +220,6 @@ export function AdminShell({
           </Link>
           <div className="hidden items-center gap-3 md:flex">
             <SidebarTrigger />
-            <Separator orientation="vertical" className="h-5" />
-            <span className="text-sm text-muted-foreground">
-              {t("workspace")}
-            </span>
-            <span className="text-muted-foreground">/</span>
-            <span className="text-sm">
-              {copy(section?.name ?? t("details"))}
-            </span>
           </div>
           <div className="ml-auto flex items-center gap-3">
             <div className="hidden items-center gap-3 md:flex">
@@ -244,22 +228,7 @@ export function AdminShell({
                 initialStatus={businessStatus}
                 canManage={canAccess(role, "settings")}
               />
-              <CaliforniaClock />
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={t("refreshWorkspace")}
-                disabled={pending}
-                onClick={() => startTransition(() => router.refresh())}
-              >
-                <HugeiconsIcon
-                  icon={RefreshIcon}
-                  data-icon="inline-start"
-                  className={pending ? "animate-spin" : undefined}
-                />
-              </Button>
             </div>
-            <ModeToggle />
             <MobileMenuButton />
           </div>
         </header>
@@ -267,7 +236,7 @@ export function AdminShell({
           id="admin-content"
           className={
             boardWorkspace
-              ? "board-workspace flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-hidden p-4 md:p-6"
+              ? "board-workspace flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-hidden px-4 pt-4 md:px-6 md:pt-6"
               : "flex min-w-0 flex-1 flex-col gap-7 p-4 md:p-7 lg:p-9"
           }
         >

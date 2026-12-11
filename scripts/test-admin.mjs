@@ -716,26 +716,13 @@ try {
   await expect(
     archiveDate.locator('input[type="hidden"][name="archived_at"]'),
   ).toHaveValue("");
-  const describedControls = await dialog
-    .locator(
-      "input[data-field-path], textarea[data-field-path], button[data-field-path]",
-    )
-    .evaluateAll((controls) =>
-      controls.map((control) => ({
-        field: control.getAttribute("data-field-path"),
-        hasHelp: (control.getAttribute("aria-describedby") ?? "")
-          .split(" ")
-          .some(
-            (id) =>
-              document.getElementById(id)?.getAttribute("data-slot") ===
-              "field-description",
-          ),
-      })),
-    );
-  if (describedControls.some((control) => !control.hasHelp))
-    throw new Error(
-      "Missing field descriptions: " + JSON.stringify(describedControls),
-    );
+  await expect(dialog.getByLabel("Name", { exact: true })).not.toHaveAttribute(
+    "aria-describedby",
+  );
+  await expect(dialog.getByLabel("SKU", { exact: true })).toHaveAttribute(
+    "aria-describedby",
+    /-help/,
+  );
   const cost = dialog.getByLabel("Unit cost (USD)", { exact: true });
   await expect(cost).toHaveAttribute("type", "number");
   await expect(cost).toHaveAttribute("step", "0.01");

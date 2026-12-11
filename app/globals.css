@@ -153,23 +153,47 @@
 .order-board {
   flex: 1 1 0%;
   min-height: 0;
-  scrollbar-gutter: stable;
 }
-.order-lane {
-  border-top: 3px solid var(--lane-color);
+.order-lane-indicator {
+  background: var(--lane-color);
 }
-.order-lane[data-tone="warning"] {
+.order-lane[data-tone="warning"],
+.order-card[data-tone="warning"] {
   --lane-color: var(--warning);
 }
-.order-lane[data-tone="info"] {
+.order-lane[data-tone="info"],
+.order-card[data-tone="info"] {
   --lane-color: var(--info);
 }
-.order-lane[data-tone="packing"] {
+.order-lane[data-tone="packing"],
+.order-card[data-tone="packing"] {
   --lane-color: var(--packing);
 }
-.order-lane[data-tone="success"] {
+.order-lane[data-tone="success"],
+.order-card[data-tone="success"] {
   --lane-color: var(--success);
 }
 .order-lane-heading {
-  background: color-mix(in oklch, var(--lane-color) 7%, var(--card));
+  background: color-mix(in oklch, var(--lane-color) 12%, var(--card));
+}
+.order-card {
+  border: 0;
+  background: color-mix(in oklch, var(--lane-color) 6%, var(--card));
+  transition: transform 120ms ease-out;
+}
+.order-card:has(> button:active) {
+  transform: scale(0.98);
+}
+@media (prefers-reduced-motion: reduce) {
+  .order-card {
+    transition: none;
+  }
+}
+.order-card [data-slot="product-thumbnail"] {
+  background: var(--color-white);
+}
+/* Keyboard focus stays visible without adding a border or ring to the card. */
+.order-card:has(> button:focus-visible) h3 {
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
 }

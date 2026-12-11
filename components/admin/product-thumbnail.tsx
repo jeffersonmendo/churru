@@ -10,7 +10,10 @@ export function ProductThumbnail({ product }: { product?: Row }) {
   const [failed, setFailed] = useState("");
   const src = text(product?.image_url, "");
   return (
-    <span className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted">
+    <span
+      data-slot="product-thumbnail"
+      className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted"
+    >
       {src && failed !== src ? (
         <Image
           src={src}

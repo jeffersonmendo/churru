@@ -32,16 +32,18 @@ export function PageHeading({
   actions,
 }: {
   title: string;
-  description: string;
+  description?: string;
   actions?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-4">
+    <div className="flex flex-wrap items-center justify-between gap-4">
       <div className="flex flex-col gap-2">
         <h1 className="text-xl font-normal tracking-tight">{title}</h1>
-        <p className="text-sm text-muted-foreground md:text-base">
-          {description}
-        </p>
+        {description && (
+          <p className="text-sm text-muted-foreground md:text-base">
+            {description}
+          </p>
+        )}
       </div>
       {actions && (
         <div className="flex flex-wrap items-center gap-2">{actions}</div>

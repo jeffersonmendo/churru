@@ -28,6 +28,32 @@ export type CommandResult = {
   errorCode?: "quote_changed";
   data?: Json;
 };
+
+export async function getOrderDrawer(orderId: string): Promise<CommandResult> {
+  const t = await getTranslations("App");
+  const { client, role } = await requireStaff();
+  if (!z.uuid().safeParse(orderId).success)
+    return { ok: false, error: t("requestFailed") };
+  // Restricted staff must use their existing redacted RPC, never admin_get_order.
+  const result =
+    role === "kitchen"
+      ? await client.rpc("admin_get_kitchen")
+      : role === "pickup"
+        ? await client.rpc("admin_get_pickups")
+        : await client.rpc("admin_get_order", { p_order: orderId });
+  if (result.error) return { ok: false, error: t("requestFailed") };
+  const { record, rows } = await import("@/lib/admin/format");
+  const data =
+    role === "kitchen"
+      ? rows(record(result.data).queue).find(
+          (o) => (o.id ?? o.order_id) === orderId,
+        )
+      : role === "pickup"
+        ? rows(result.data).find((o) => (o.id ?? o.order_id) === orderId)
+        : result.data;
+  if (!data) return { ok: false, error: t("requestFailed") };
+  return { ok: true, data: data as Json };
+}
 // Read through existing authorized RPCs; no inventory or privileged data is exposed publicly.
 export async function getManualOrderCatalog(): Promise<CommandResult> {
   const t = await getTranslations("App");

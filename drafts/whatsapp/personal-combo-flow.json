@@ -1,0 +1,412 @@
+{
+  "version": "6.0",
+  "routing_model": {
+    "CHURROS": [
+      "DRINK"
+    ],
+    "DRINK": [
+      "SAUCES"
+    ],
+    "SAUCES": [
+      "REVIEW"
+    ],
+    "REVIEW": []
+  },
+  "screens": [
+    {
+      "id": "CHURROS",
+      "title": "Elige tus churros",
+      "data": {
+        "churro_1_label": {
+          "type": "string",
+          "__example__": "Primer churro"
+        },
+        "churro_2_label": {
+          "type": "string",
+          "__example__": "Segundo churro"
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "Form",
+            "name": "choose_churros",
+            "children": [
+              {
+                "type": "TextBody",
+                "text": "Combo Personal: 2 churros, 1 bebida y 2 salsas. Elige cada churro; puedes repetir tu favorito."
+              },
+              {
+                "type": "TextCaption",
+                "text": "Borrador de demostración: no registra pedidos ni reserva productos."
+              },
+              {
+                "type": "Dropdown",
+                "name": "churro_1",
+                "label": "Primer churro",
+                "required": true,
+                "data-source": [
+                  {
+                    "id": "a09ae87f-f0cd-4fa4-b37e-7c263927f609",
+                    "title": "Churro de queso",
+                    "description": "Churro de queso",
+                    "metadata": "Agotado",
+                    "enabled": false,
+                    "on-select-action": {
+                      "name": "update_data",
+                      "payload": {
+                        "churro_1_label": "Churro de queso"
+                      }
+                    }
+                  },
+                  {
+                    "id": "c470a61f-b271-4658-aef7-880fa4ba318b",
+                    "title": "Churro de bocadillo con queso",
+                    "description": "Churro de bocadillo con queso",
+                    "metadata": "$6.00",
+                    "enabled": true,
+                    "on-select-action": {
+                      "name": "update_data",
+                      "payload": {
+                        "churro_1_label": "Churro de bocadillo con queso"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "Dropdown",
+                "name": "churro_2",
+                "label": "Segundo churro",
+                "required": true,
+                "data-source": [
+                  {
+                    "id": "a09ae87f-f0cd-4fa4-b37e-7c263927f609",
+                    "title": "Churro de queso",
+                    "description": "Churro de queso",
+                    "metadata": "Agotado",
+                    "enabled": false,
+                    "on-select-action": {
+                      "name": "update_data",
+                      "payload": {
+                        "churro_2_label": "Churro de queso"
+                      }
+                    }
+                  },
+                  {
+                    "id": "c470a61f-b271-4658-aef7-880fa4ba318b",
+                    "title": "Churro de bocadillo con queso",
+                    "description": "Churro de bocadillo con queso",
+                    "metadata": "$6.00",
+                    "enabled": true,
+                    "on-select-action": {
+                      "name": "update_data",
+                      "payload": {
+                        "churro_2_label": "Churro de bocadillo con queso"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "Footer",
+                "label": "Elegir bebida",
+                "on-click-action": {
+                  "name": "navigate",
+                  "next": {
+                    "type": "screen",
+                    "name": "DRINK"
+                  },
+                  "payload": {}
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "DRINK",
+      "title": "Elige tu bebida",
+      "data": {
+        "drink_label": {
+          "type": "string",
+          "__example__": "Tu bebida"
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "Form",
+            "name": "choose_drink",
+            "children": [
+              {
+                "type": "TextBody",
+                "text": "Elige una bebida. Los importes de las opciones son precios por unidad, no cargos adicionales al combo."
+              },
+              {
+                "type": "Dropdown",
+                "name": "drink",
+                "label": "Tu bebida",
+                "required": true,
+                "data-source": [
+                  {
+                    "id": "766ead6a-5e81-40f2-b024-6c2ab6eb4bc8",
+                    "title": "Maltín Polar",
+                    "description": "Maltín Polar",
+                    "metadata": "$4.00",
+                    "enabled": true,
+                    "on-select-action": {
+                      "name": "update_data",
+                      "payload": {
+                        "drink_label": "Maltín Polar"
+                      }
+                    }
+                  },
+                  {
+                    "id": "b2c87774-5f98-4481-9e63-22f5dc249ede",
+                    "title": "Coca-Cola",
+                    "description": "Coca-Cola",
+                    "metadata": "$1.00",
+                    "enabled": true,
+                    "on-select-action": {
+                      "name": "update_data",
+                      "payload": {
+                        "drink_label": "Coca-Cola"
+                      }
+                    }
+                  },
+                  {
+                    "id": "d6132a5a-e076-49bf-a268-e503e00bef64",
+                    "title": "Sprite",
+                    "description": "Sprite",
+                    "metadata": "$1.00",
+                    "enabled": true,
+                    "on-select-action": {
+                      "name": "update_data",
+                      "payload": {
+                        "drink_label": "Sprite"
+                      }
+                    }
+                  },
+                  {
+                    "id": "3e3101b0-847f-4b65-84e6-10f3cc0602f8",
+                    "title": "Fanta naranja",
+                    "description": "Fanta naranja",
+                    "metadata": "$1.00",
+                    "enabled": true,
+                    "on-select-action": {
+                      "name": "update_data",
+                      "payload": {
+                        "drink_label": "Fanta naranja"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "Footer",
+                "label": "Elegir salsas",
+                "on-click-action": {
+                  "name": "navigate",
+                  "next": {
+                    "type": "screen",
+                    "name": "SAUCES"
+                  },
+                  "payload": {}
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "SAUCES",
+      "title": "Elige tus salsas",
+      "data": {
+        "sauce_1_label": {
+          "type": "string",
+          "__example__": "Primera salsa"
+        },
+        "sauce_2_label": {
+          "type": "string",
+          "__example__": "Segunda salsa"
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "Form",
+            "name": "choose_sauces",
+            "children": [
+              {
+                "type": "TextBody",
+                "text": "Elige tus dos salsas. Puedes repetir la misma."
+              },
+              {
+                "type": "Dropdown",
+                "name": "sauce_1",
+                "label": "Primera salsa",
+                "required": true,
+                "data-source": [
+                  {
+                    "id": "36e4593d-7595-493a-9239-840a27654674",
+                    "title": "Guasacaca",
+                    "description": "Guasacaca",
+                    "metadata": "$1.00",
+                    "enabled": true,
+                    "on-select-action": {
+                      "name": "update_data",
+                      "payload": {
+                        "sauce_1_label": "Guasacaca"
+                      }
+                    }
+                  },
+                  {
+                    "id": "43021405-b8b4-4c2b-ba99-f1083a6b6c6a",
+                    "title": "Salsa rosada",
+                    "description": "Salsa rosada",
+                    "metadata": "$1.00",
+                    "enabled": true,
+                    "on-select-action": {
+                      "name": "update_data",
+                      "payload": {
+                        "sauce_1_label": "Salsa rosada"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "Dropdown",
+                "name": "sauce_2",
+                "label": "Segunda salsa",
+                "required": true,
+                "data-source": [
+                  {
+                    "id": "36e4593d-7595-493a-9239-840a27654674",
+                    "title": "Guasacaca",
+                    "description": "Guasacaca",
+                    "metadata": "$1.00",
+                    "enabled": true,
+                    "on-select-action": {
+                      "name": "update_data",
+                      "payload": {
+                        "sauce_2_label": "Guasacaca"
+                      }
+                    }
+                  },
+                  {
+                    "id": "43021405-b8b4-4c2b-ba99-f1083a6b6c6a",
+                    "title": "Salsa rosada",
+                    "description": "Salsa rosada",
+                    "metadata": "$1.00",
+                    "enabled": true,
+                    "on-select-action": {
+                      "name": "update_data",
+                      "payload": {
+                        "sauce_2_label": "Salsa rosada"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "Footer",
+                "label": "Revisar selección",
+                "on-click-action": {
+                  "name": "navigate",
+                  "next": {
+                    "type": "screen",
+                    "name": "REVIEW"
+                  },
+                  "payload": {}
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "REVIEW",
+      "title": "Revisa tu combo",
+      "terminal": true,
+      "success": true,
+      "data": {},
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "TextHeading",
+            "text": "Combo Personal"
+          },
+          {
+            "type": "TextCaption",
+            "text": "Primer churro"
+          },
+          {
+            "type": "TextBody",
+            "text": "${screen.CHURROS.data.churro_1_label}"
+          },
+          {
+            "type": "TextCaption",
+            "text": "Segundo churro"
+          },
+          {
+            "type": "TextBody",
+            "text": "${screen.CHURROS.data.churro_2_label}"
+          },
+          {
+            "type": "TextCaption",
+            "text": "Tu bebida"
+          },
+          {
+            "type": "TextBody",
+            "text": "${screen.DRINK.data.drink_label}"
+          },
+          {
+            "type": "TextCaption",
+            "text": "Primera salsa"
+          },
+          {
+            "type": "TextBody",
+            "text": "${screen.SAUCES.data.sauce_1_label}"
+          },
+          {
+            "type": "TextCaption",
+            "text": "Segunda salsa"
+          },
+          {
+            "type": "TextBody",
+            "text": "${screen.SAUCES.data.sauce_2_label}"
+          },
+          {
+            "type": "TextBody",
+            "text": "Esta es una vista previa. No se creará un pedido ni se realizará ningún cobro. El precio y la disponibilidad se confirmarían al activar la integración."
+          },
+          {
+            "type": "Footer",
+            "label": "Finalizar vista previa",
+            "on-click-action": {
+              "name": "complete",
+              "payload": {
+                "draft_only": true,
+                "combo_id": "1f67e039-f69d-4443-a302-5f9db5c78daf",
+                "churro_1": "${screen.CHURROS.form.churro_1}",
+                "churro_2": "${screen.CHURROS.form.churro_2}",
+                "drink": "${screen.DRINK.form.drink}",
+                "sauce_1": "${screen.SAUCES.form.sauce_1}",
+                "sauce_2": "${screen.SAUCES.form.sauce_2}"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -71,7 +71,6 @@ export function ManualOrder({
       pending={saving}
       long
       title={t("newManualOrder")}
-      description={t("manualOrderDescription")}
       trigger={
         <Button>
           <HugeiconsIcon
@@ -399,7 +398,9 @@ function Composer({
                     id="manual-phone"
                     name="p_phone"
                     aria-invalid={!!errors.phone}
-                    aria-describedby={`manual-phone-help${errors.phone ? " manual-phone-error" : ""}`}
+                    aria-describedby={
+                      errors.phone ? "manual-phone-error" : undefined
+                    }
                     value={phone}
                     onChange={(value) => {
                       setPhone(value);
@@ -415,9 +416,6 @@ function Composer({
                     }}
                     required
                   />
-                  <FieldDescription id="manual-phone-help">
-                    {t("chooseTheCountryCodeThenEnterTheNationalPhone")}{" "}
-                  </FieldDescription>
                   {errors.phone && (
                     <FieldError id="manual-phone-error">
                       {errors.phone}
@@ -434,19 +432,22 @@ function Composer({
                     value={customerName}
                     maxLength={120}
                     autoComplete="name"
+                    placeholder={t("eGAlexSmith")}
                     onChange={(e) => {
                       nameEdited.current = true;
                       setCustomerName(e.target.value);
                       changed();
                     }}
                   />
-                  <FieldDescription>
-                    {lookupError
-                      ? t("customerLookupFailed")
-                      : savedCustomer.id
-                        ? t("customerFound")
-                        : t("customerNameHelp")}
-                  </FieldDescription>
+                  {(lookupError || savedCustomer.id) && (
+                    <FieldDescription>
+                      {lookupError
+                        ? t("customerLookupFailed")
+                        : savedCustomer.id
+                          ? t("customerFound")
+                          : null}
+                    </FieldDescription>
+                  )}
                 </Field>
                 {savedCustomer.blocked && (
                   <Alert variant="destructive">

@@ -44,7 +44,7 @@ export function RecordCollection({
   create: () => Row;
   title: string;
   addLabel: string;
-  description: string;
+  description?: string;
   summary: (
     item: Row,
     index: number,

@@ -6,9 +6,13 @@ import { readFileSync, readdirSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { processMessage } from "../bot/service";
+import { deliverAfterPoster, sendConversationReply } from "../bot/conversation-delivery";
+import { posters } from "../bot/posters";
+import type { VehicleSubmission } from "../bot/vehicle-flow";
 import { deliverNotifications } from "../bot/notifications";
 import { createNotificationDispatcher } from "../bot/notification-dispatcher";
 import { issuePreview } from "../lib/order-issues";
+import { issueAcknowledgement, issueResolutionText } from "../bot/issues";
 import {
   RpcError,
   json,
@@ -20,6 +24,8 @@ import {
   type Snapshot,
 } from "../bot/types";
 
+// This suite uses a disposable DB and mocked sends, never the Meta API.
+process.env.WHATSAPP_VEHICLE_FLOW_ID = "123456";
 const root = resolve(import.meta.dirname, "..");
 const container = "supabase_db_churru";
 const database = `churru_bot_${randomBytes(6).toString("hex")}`;
@@ -85,6 +91,13 @@ const message = (phone: string, text: string, action = false): Inbound => ({
 });
 const send = (phone: string, text: string) =>
   processMessage(backend, message(phone, text));
+async function submitVehicle(phone: string, data: Partial<VehicleSubmission>) {
+  const current = await snapshot(phone);
+  assert.ok(current.session.context.prompt?.vehicleForm);
+  return processMessage(backend, { ...message(phone, "", true), vehicleForm: {
+    flow_token: current.session.context.prompt.vehicleForm.token, ...data,
+  } });
+}
 function staffRpc(name: string, args: Record<string, unknown>) {
   const params = Object.entries(args)
     .map(([key, value]) => `${key} => ${literal(value)}`)
@@ -207,6 +220,13 @@ before(
       sql(readFileSync(resolve(root, "supabase/migrations", file), "utf8"));
     }
     const fixtures = resolve(root, "supabase/tests/fixtures");
+    for (const file of ["018_contextual_issue_messages.test.sql", "019_contextual_service_cards.test.sql", "021_concise_customer_input_prompts.test.sql"]) {
+      const contracts = readFileSync(resolve(root, "supabase/tests", file), "utf8")
+        .replace("\\ir fixtures/backend.inc", () => readFileSync(resolve(fixtures, "backend.inc"), "utf8"))
+        .replace("\\ir catalog.inc", () => readFileSync(resolve(fixtures, "catalog.inc"), "utf8"));
+      const tap = sql(contracts);
+      assert.doesNotMatch(tap, /not ok/, tap);
+    }
     sql(
       readFileSync(resolve(fixtures, "backend.inc"), "utf8").replace(
         "\\ir catalog.inc",
@@ -223,16 +243,13 @@ after(() => {
 test("real persisted sessions recover missing chat options through buttons without losing a draft", async () => {
   const phone = "+15550000820";
   const [original] = await send(phone, "hola");
-  const [notice] = await send(phone, "hola");
+  const [recovered] = await send(phone, "hola");
   assert.deepEqual(
-    notice.choices?.map((c) => c.title),
-    ["Ver opciones", "Inicio"],
+    recovered.choices?.map((c) => c.title),
+    original.choices?.map((c) => c.title),
   );
-  const [recovered] = await processMessage(
-    backend,
-    message(phone, notice.choices![0].id, true),
-  );
-  assert.deepEqual(recovered, original);
+  assert.equal(recovered.text, original.text);
+  assert.doesNotMatch(recovered.text, /Ver opciones/);
   await choice(phone, "new");
   await choice(phone, "combo:");
   await choice(phone, "product:");
@@ -319,6 +336,37 @@ test("real stock shortages remain visible but unselectable in every product sele
   }
 });
 
+test("real JSONB sessions release drink options once after poster delivery and resume without another poster", async () => {
+  const phone = "+15550000870";
+  await send(phone, "PEDIDO");
+  await choice(phone, "combo:");
+  await choice(phone, "product:20000000-0000-0000-0000-000000000001");
+  const [reply] = await choice(phone, "product:20000000-0000-0000-0000-000000000001");
+  assert.equal(reply.introImage, posters.drinks);
+  const sent: Reply[] = [];
+  let callbackData = "";
+  const sender = async (_phone: string, actual: Reply, _deadline: number, callback?: string) => {
+    sent.push(actual);
+    if (callback) callbackData = callback;
+    return `provider-${sent.length}`;
+  };
+  await sendConversationReply(sender, phone, reply, Date.now() + 10000);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].text, "");
+  assert.equal(sent[0].image, posters.drinks);
+  const draft = (await snapshot(phone)).session.context.draft;
+  await deliverAfterPoster(backend, sender, { phone, callbackData });
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].text, reply.text);
+  assert.deepEqual(sent[1].choices, reply.choices);
+  assert.equal(sent[1].introImage, undefined);
+  assert.deepEqual((await snapshot(phone)).session.context.draft, draft);
+  await deliverAfterPoster(backend, sender, { phone, callbackData });
+  assert.equal(sent.length, 2);
+  const [resumed] = await send(phone, "CONTINUAR");
+  assert.deepEqual(resumed, sent[1]);
+});
+
 test("real quote includes idle-kitchen preparation, scales with cart size and keeps prices/cost privacy", async () => {
   const one = literal(cartItems());
   const full = literal(cartItems(4));
@@ -375,12 +423,12 @@ test("real RPC flow: cash acceptance, kitchen progression, pickup and tracking",
     false,
   );
   await choice(phone, "arrive");
-  await send(phone, "Blue Toyota Corolla");
+  await submitVehicle(phone, { color: "blue", brand: "toyota", model: "Corolla" });
   assert.equal(
     sql(
       `select vehicle_description from churru_private.orders where id=${literal(order.id)};`,
     ),
-    "Blue Toyota Corolla",
+    "Toyota Corolla Azul",
   );
 });
 
@@ -561,7 +609,7 @@ test("arrival RPC is idempotent across distinct clicks and does not overwrite th
     sql(
       `select vehicle_description from churru_private.orders where id=${literal(order.id)};`,
     ),
-    "Blue Toyota Corolla",
+    "Toyota Corolla Azul",
   );
   assert.equal(
     sql(
@@ -640,6 +688,7 @@ test("WhatsApp discloses option prices before selection and keeps accepted recei
 test("guided reports render specific instructions, accept direct payer corrections and keep internal notes private", async () => {
   const phone = "+15550000806";
   const order = await declaredZelle(phone);
+  await send(phone, "PEDIDOS");
   for (const kind of [
     "payer_request",
     "payer_mismatch",
@@ -665,17 +714,29 @@ test("guided reports render specific instructions, accept direct payer correctio
       notice.text,
       /STAFF-ONLY|Ignored standard|El equipo revisará la incidencia/,
     );
-    if (kind === "payer_request") {
-      assert.ok(
-        notice.choices?.some((c) => c.id === `issue:${report.issue_id}`),
-      );
-      const [answer] = await send(phone, "Jane Corrected");
-      assert.match(answer.text, /Registramos la información/);
+    assert.equal(notice.choices, undefined, kind);
+    if (["payer_request", "payer_mismatch", "payment_missing"].includes(kind)) {
+      if (kind === "payer_request") {
+        const [prompt] = await send(phone, "hola");
+        assert.match(prompt.text, /Corrige el titular/);
+        assert.equal(prompt.choices, undefined);
+      }
+      if (kind === "payment_missing") {
+        const [incomplete] = await send(phone, "Jane Corrected");
+        assert.match(incomplete.text, /importe.*hora/);
+        assert.equal(staffRpc("admin_get_order", { p_order: order.id }).issues.find((i: { id: string }) => i.id === report.issue_id).responded_at, null);
+        await assert.rejects(backend.rpc("bot_respond_issue", {
+          p_key: randomUUID(), p_phone: phone, p_issue: report.issue_id, p_response: "Jane Corrected",
+        }), /Invalid payment search response/);
+      }
+      const response = kind === "payment_missing" ? "Jane Corrected; $15.00; 9:30 p. m." : "Jane Corrected";
+      const [answer] = await send(phone, response);
+      assert.equal(answer.text, issueAcknowledgement(kind));
       const admin = staffRpc("admin_get_order", { p_order: order.id });
       assert.equal(
         admin.issues.find((i: { id: string }) => i.id === report.issue_id)
           .customer_response,
-        "Jane Corrected",
+        response,
       );
       assert.equal(
         admin.declarations.find(
@@ -697,8 +758,12 @@ test("guided reports render specific instructions, accept direct payer correctio
     staffRpc("admin_resolve_issue", {
       p_key: randomUUID(),
       p_issue: report.issue_id,
-      p_resolution: "Test report reviewed",
+      p_resolution: "STAFF-ONLY-RESOLUTION",
     });
+    const closures = (await flushNotifications()).filter((item) => item.phone === phone);
+    assert.equal(closures.length, 1, kind);
+    assert.equal(closures[0].reply.text, issueResolutionText(kind, (await snapshot(phone)).orders[0]));
+    assert.doesNotMatch(closures[0].reply.text, /STAFF-ONLY|Resolvimos la incidencia/);
   }
 });
 
@@ -769,18 +834,20 @@ test("vehicle correction reports update the active pickup and expose the custome
   for (const [kind, response] of [
     ["vehicle_color", "Blanco"],
     ["vehicle_model", "Toyota Corolla"],
-    ["vehicle_details", "Toyota Corolla blanco"],
+    ["vehicle_details", "Toyota Corolla Blanco"],
   ]) {
     const report = reportIssue(order, kind);
     assert.equal(
       report.message,
       issuePreview(kind, order.order_number, order.total_cents),
     );
-    await processMessage(
-      backend,
-      message(phone, `issue:${report.issue_id}`, true),
-    );
-    await send(phone, response);
+    const notices = await flushNotifications();
+    const notice = notices.find((item) => item.phone === phone && item.reply.text === report.message)!.reply;
+    assert.equal(notice.choices?.[0].id, `issue:${report.issue_id}`);
+    assert.equal(notice.urlButton, undefined);
+    await processMessage(backend, message(phone, `issue:${report.issue_id}`, true));
+    const [ack] = await submitVehicle(phone, { color: "white", brand: "toyota", model: "Corolla" });
+    assert.equal(ack.text, issueAcknowledgement(kind));
     const admin = staffRpc("admin_get_order", { p_order: order.id });
     assert.ok(admin.vehicle_description.includes(response));
     assert.equal(
@@ -802,6 +869,13 @@ test("vehicle correction reports update the active pickup and expose the custome
       staffRpc("admin_get_order", { p_order: order.id }).vehicle_description,
       before,
     );
+    assert.equal((await flushNotifications()).filter((item) => item.phone === phone).length, 0, "The acknowledgement must not also be sent as a notification");
+    const resolve = { p_key: randomUUID(), p_issue: report.issue_id };
+    staffRpc("admin_resolve_issue", resolve);
+    staffRpc("admin_resolve_issue", resolve);
+    const closures = (await flushNotifications()).filter((item) => item.phone === phone);
+    assert.equal(closures.length, 1);
+    assert.equal(closures[0].reply.text, issueResolutionText(kind, (await snapshot(phone)).orders[0]));
   }
 });
 
@@ -1093,6 +1167,95 @@ test("excess-payment reports record the real excess without promising refunds, a
   const notice = sent.find((s) => s.reply.text === custom.message)!.reply;
   assert.match(notice.text, /\{especial\}/);
   assert.doesNotMatch(notice.text, /Private detail/);
+  assert.equal(notice.choices, undefined);
+  for (const [report, kind] of [[overpayment, "overpayment"], [custom, "other"]] as const) {
+    const resolve = { p_key: randomUUID(), p_issue: report.issue_id };
+    staffRpc("admin_resolve_issue", resolve);
+    staffRpc("admin_resolve_issue", resolve);
+    const closures = (await flushNotifications()).filter((item) => item.phone === "+15550000807");
+    assert.equal(closures.length, 1);
+    assert.equal(closures[0].reply.text, issueResolutionText(kind, (await snapshot("+15550000807")).orders[0]));
+    assert.doesNotMatch(closures[0].reply.text, /Private detail|Reembolsos registrados/);
+    if (kind === "overpayment") assert.match(closures[0].reply.text, /Excedente registrado:.*\$2\.00/);
+  }
+});
+
+test("manual underpayment closure never verifies missing funds or requires an explanation", async () => {
+  const phone = "+15550000831";
+  const order = await declaredZelle(phone);
+  const report = reportIssue(order, "underpayment", { p_received_cents: 1200 });
+  staffRpc("admin_resolve_issue", { p_key: randomUUID(), p_issue: report.issue_id });
+  const closures = (await flushNotifications()).filter((item) => item.phone === phone);
+  assert.equal(closures.length, 1, "An unsent superseded report is not sent before its closure");
+  assert.match(closures[0].reply.text, /Saldo pendiente registrado:.*\$3\.00/);
+  assert.doesNotMatch(closures[0].reply.text, /Tu pago está completo|pedido está confirmado/);
+  assert.equal(closures[0].reply.choices, undefined);
+  const admin = staffRpc("admin_get_order", { p_order: order.id });
+  assert.equal(admin.received_cents, 1200);
+  assert.equal(admin.balance_due_cents, 300);
+  assert.equal(admin.status, "payment_review");
+  assert.equal(admin.issues.find((issue: { id: string }) => issue.id === report.issue_id).resolution, null);
+});
+
+test("operational reports follow every kitchen stage and vehicle corrections do not register arrival", async () => {
+  const phone = "+15550000832";
+  const original = await declaredZelle(phone);
+  const admin = staffRpc("admin_get_order", { p_order: original.id });
+  const declaration = admin.declarations.find((item: { status: string }) => item.status === "pending");
+  staffRpc("admin_record_payment", {
+    p_key: randomUUID(), p_order: original.id, p_declaration: declaration.id,
+    p_amount_cents: 1500, p_payer_name: declaration.payer_name,
+    p_bank_date: sql("select (now() at time zone 'America/Los_Angeles')::date;"),
+  });
+  await flushNotifications();
+  for (const [stage, specific, target] of [
+    ["queued", "preparation_issue", "preparing"],
+    ["preparing", "preparation_issue", "packing"],
+    ["packing", "packing_issue", "ready"],
+    ["ready", "pickup_issue", "delivered"],
+  ]) {
+    const order = (await snapshot(phone)).orders[0];
+    assert.equal(order.kitchen_status, stage);
+    const wrongKind = stage === "ready" ? "packing_issue" : "pickup_issue";
+    assert.throws(() => reportIssue(order, wrongKind), /Issue type is not available for this order/);
+    assert.throws(() => reportIssue(order, "payment_missing"), /Issue type is not available for this order/);
+    for (const kind of ["order_delay", specific]) {
+      const report = reportIssue(order, kind);
+      assert.equal(report.message, issuePreview(kind, order.order_number, order.total_cents, undefined, stage));
+      const sent = (await flushNotifications()).filter((item) => item.phone === phone);
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].reply.text, report.message);
+      assert.equal(sent[0].reply.choices, undefined, "Informational reports do not ask for a customer response");
+      assert.equal(sent[0].reply.urlButton?.title, "Ver mi pedido");
+      await assert.rejects(backend.rpc("bot_respond_issue", { p_key: randomUUID(), p_phone: phone, p_issue: report.issue_id, p_response: "hola" }), /Issue does not accept a response/);
+      assert.throws(() => staffRpc("admin_advance_order", { p_key: randomUUID(), p_order: order.id, p_target: target }), /Resolve open order issues before advancing/);
+      const replies = await send(phone, "hola");
+      assert.ok(replies.every((reply) => !reply.text.includes("Elige una opción para continuar")));
+      staffRpc("admin_resolve_issue", { p_key: randomUUID(), p_issue: report.issue_id });
+      const closures = (await flushNotifications()).filter((item) => item.phone === phone);
+      assert.equal(closures.length, 1);
+      assert.equal(closures[0].reply.text, issueResolutionText(kind, (await snapshot(phone)).orders[0], stage));
+    }
+    if (stage !== "ready") {
+      staffRpc("admin_advance_order", { p_key: randomUUID(), p_order: order.id, p_target: target });
+      await flushNotifications();
+    }
+  }
+  for (const [kind, response] of [["vehicle_color", "Azul"], ["vehicle_model", "Toyota Corolla"], ["vehicle_details", "Toyota Corolla Azul"]]) {
+    const order = (await snapshot(phone)).orders[0];
+    const report = reportIssue(order, kind);
+    await flushNotifications();
+    await processMessage(backend, message(phone, `issue:${report.issue_id}`, true));
+    const [ack] = await submitVehicle(phone, { color: "blue", brand: "toyota", model: "Corolla" });
+    assert.equal(ack.text, issueAcknowledgement(kind));
+    const updated = staffRpc("admin_get_order", { p_order: order.id });
+    assert.equal(updated.arrived_at, null);
+    assert.ok(updated.vehicle_description.includes(response));
+    assert.equal(updated.events.filter((event: { event_type: string }) => event.event_type === "customer_arrived").length, 0);
+    assert.equal((await flushNotifications()).filter((item) => item.phone === phone).length, 0);
+    staffRpc("admin_resolve_issue", { p_key: randomUUID(), p_issue: report.issue_id });
+    await flushNotifications();
+  }
 });
 
 test("worker suppresses all automated notifications while blocked and skips feedback outside the messaging window", async () => {

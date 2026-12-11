@@ -77,7 +77,7 @@ const reason = f("p_reason", "Reason", "reason", {
     "damaged_product",
     "operational_change",
   ),
-  help: "Choose a common reason, write your own, or leave it blank. Saved in the activity log.",
+  help: "",
 });
 const order = f("p_order", "Order ID", "hidden");
 const product = f("p_product", "Product", "select", { source: "products" });
@@ -87,7 +87,7 @@ const quantity = f("p_quantity", "Quantity", "integer", { min: 1 });
 export const operations = {
   category: {
     title: "Add category",
-    description: "Organize your catalog without affecting historical orders.",
+    description: "",
     rpc: "admin_save_category",
     fields: [
       f("p_id", "ID", "hidden", { required: false }),
@@ -98,8 +98,7 @@ export const operations = {
   },
   product: {
     title: "Save product",
-    description:
-      "Changes apply to future purchases. Accepted orders retain their original details.",
+    description: "",
     rpc: "admin_save_product",
     fields: [
       f("p_id", "ID", "hidden", { required: false }),
@@ -133,8 +132,7 @@ export const operations = {
   },
   combo: {
     title: "Save combo",
-    description:
-      "Define exact selection quantities and real components. Changes never rewrite existing orders.",
+    description: "",
     rpc: "admin_save_combo",
     fields: [
       f("p_id", "ID", "hidden", { required: false }),
@@ -164,7 +162,7 @@ export const operations = {
   },
   inventory: {
     title: "Adjust inventory",
-    description: "Every adjustment is recorded. Held units cannot be removed.",
+    description: "Held units cannot be removed.",
     rpc: "admin_adjust_inventory",
     fields: [
       product,
@@ -172,7 +170,7 @@ export const operations = {
         options: choose("restock", "adjustment", "waste", "internal_use"),
       }),
       f("p_delta", "Unit change", "integer", {
-        help: "Positive adds stock. Negative removes stock. Waste/internal use must be negative.",
+        help: "Positive adds stock; negative removes it. Waste and internal use must be negative.",
       }),
       f("p_unit_cost_cents", "Cost per added unit (USD)", "money", {
         required: false,
@@ -182,8 +180,7 @@ export const operations = {
   },
   plan: {
     title: "Plan production",
-    description:
-      "A plan does not add inventory. Record actual production separately.",
+    description: "Planning does not add stock.",
     rpc: "admin_plan_production",
     fields: [
       date,
@@ -194,7 +191,7 @@ export const operations = {
   },
   production: {
     title: "Record production",
-    description: "Adds the actual completed units and records their cost.",
+    description: "",
     rpc: "admin_record_production",
     fields: [
       product,
@@ -205,7 +202,7 @@ export const operations = {
   },
   supplier: {
     title: "Save supplier",
-    description: "Keep your supplier details in one place.",
+    description: "",
     rpc: "admin_save_supplier",
     fields: [
       f("p_id", "ID", "hidden", { required: false }),
@@ -220,8 +217,7 @@ export const operations = {
   },
   purchase: {
     title: "Record inventory purchase",
-    description:
-      "Restocks inventory and captures purchase cost. Do not also enter it as an operating expense.",
+    description: "Do not also record this purchase as an operating expense.",
     rpc: "admin_record_purchase",
     fields: [
       f("p_supplier", "Supplier", "select", {
@@ -239,7 +235,7 @@ export const operations = {
   expense: {
     title: "Record operating expense",
     description:
-      "Do not duplicate inventory purchases or costs already included in product unit costs.",
+      "Exclude inventory purchases and costs already included in products.",
     rpc: "admin_record_expense",
     fields: [
       f("p_category", "Category", "select", {
@@ -265,7 +261,7 @@ export const operations = {
   payment: {
     title: "Verify received payment",
     description:
-      "Check the actual funds in your bank before recording a Zelle receipt. Cash must equal the outstanding balance.",
+      "Verify funds in the bank. Cash must match the outstanding balance.",
     rpc: "admin_record_payment",
     confirm: true,
     roles: ["owner", "admin", "pickup"],
@@ -286,25 +282,23 @@ export const operations = {
   },
   declareZelle: {
     title: "Record customer transfer declaration",
-    description:
-      "Record what the customer reported. This does not verify the money or confirm the order.",
+    description: "Records the customer’s declaration, not a verified payment.",
     rpc: "admin_record_zelle_declaration",
     fields: [
       order,
       f("p_payer_name", "Transfer sender", "text", {
-        help: "Uses the saved customer name. Change it only if someone else sent this transfer; the change applies to this transfer only.",
+        help: "Change only if someone else sent this transfer.",
       }),
       {
         ...amount,
         label: "Transfer amount",
-        help: "Only change this amount if the customer transferred a different amount.",
+        help: "",
       },
     ],
   },
   refund: {
     title: "Record completed refund",
-    description:
-      "Record only a refund already completed outside Churru. Standard cancellation limits apply; an exception requires owner approval and a specific reason. This does not transfer money.",
+    description: "Record completed refunds only. This does not transfer money.",
     rpc: "admin_record_refund",
     confirm: true,
     fields: [
@@ -331,8 +325,7 @@ export const operations = {
   },
   review: {
     title: "Resolve payment review",
-    description:
-      "Verify funds and stock before accepting. A cancellation may still require a separate refund.",
+    description: "Verify funds and stock before accepting.",
     rpc: "admin_resolve_payment_review",
     confirm: true,
     fields: [
@@ -350,15 +343,14 @@ export const operations = {
           { value: "business_issue", label: "Business problem" },
           { value: "manual_review", label: "Abuse / other manual review" },
         ],
-        help: "Required only when cancelling the payment review. This determines the refund policy; accepting keeps the order active.",
+        help: "Required when cancelling; determines the refund policy.",
       }),
       reason,
     ],
   },
   issue: {
     title: "Report order issue",
-    description:
-      "Select the issue and send the generated instructions. Internal notes stay private.",
+    description: "",
     rpc: "admin_report_issue",
     fields: [
       order,
@@ -375,13 +367,17 @@ export const operations = {
           "vehicle_color",
           "vehicle_model",
           "vehicle_details",
+          "order_delay",
+          "preparation_issue",
+          "packing_issue",
+          "pickup_issue",
           "other",
         ),
       }),
       f("p_received_cents", "Total bank amount received (USD)", "money", {
         required: false,
         min: 1,
-        help: "Confirm the cumulative amount actually received today from the declared payer. This records verified funds, not a customer claim. For another bank date or a different payer, use Record payment first.",
+        help: "Verified total received today from the declared payer. Different date or payer? Use Record payment.",
       }),
       f("p_public_message", "Customer-facing message", "textarea", {
         required: false,
@@ -391,11 +387,11 @@ export const operations = {
   },
   resolveIssue: {
     title: "Resolve issue",
-    description: "Keep a clear record of how the issue was resolved.",
+    description: "",
     rpc: "admin_resolve_issue",
     fields: [
       f("p_issue", "Issue ID", "hidden"),
-      f("p_resolution", "Resolution", "textarea"),
+      f("p_resolution", "Resolution", "textarea", { required: false }),
     ],
   },
   cancel: {
@@ -476,15 +472,14 @@ export const operations = {
   },
   customer: {
     title: "Edit customer",
-    description:
-      "Update the customer name or block new orders. Existing orders and payment records are preserved.",
+    description: "",
     rpc: "admin_save_customer",
     fields: [
       f("p_customer", "Customer", "hidden"),
       f("p_name", "Customer name", "text", { required: false, max: 120 }),
       f("p_blocked", "Block new orders", "boolean", {
         default: false,
-        help: "Prevents new orders from this phone number. Existing orders are not cancelled.",
+        help: "Existing orders are not cancelled.",
       }),
     ],
   },
@@ -521,8 +516,7 @@ export const operations = {
   },
   kitchenSettings: {
     title: "Kitchen capacity",
-    description:
-      "Use measured capacity and safe cooking times for your actual equipment.",
+    description: "",
     rpc: "admin_configure_business",
     fields: [
       f("basket_count", "Number of baskets", "integer", { min: 1, max: 20 }),
@@ -551,8 +545,7 @@ export const operations = {
   },
   policies: {
     title: "Reservation & tracking policies",
-    description:
-      "These settings apply to new orders; existing order snapshots remain unchanged.",
+    description: "Applies to new orders only.",
     rpc: "admin_configure_business",
     fields: [
       f("reservation_minutes", "Unpaid reservation (minutes)", "integer", {
@@ -578,8 +571,7 @@ export const operations = {
   },
   brand: {
     title: "Website & brand",
-    description:
-      "Public information only. Never put credentials or private data in these fields.",
+    description: "Public information only. Never include private credentials.",
     rpc: "admin_configure_business",
     fields: [
       f("headline", "Homepage headline", "text", { required: false }),
@@ -599,8 +591,7 @@ export const operations = {
   },
   paymentSettings: {
     title: "Payment method settings",
-    description:
-      "Existing orders keep their original payment instructions. Never store bank passwords here.",
+    description: "Existing orders keep their payment instructions.",
     rpc: "admin_configure_payment",
     fields: [
       f("p_method", "Method", "select", { options: choose("zelle", "cash") }),
@@ -617,8 +608,7 @@ export const operations = {
   },
   hours: {
     title: "Business hours",
-    description:
-      "Publish expected hours in California time. Date exceptions override weekly hours. Opening and closing are manual, not controlled by the clock.",
+    description: "California time. Opening and closing are manual.",
     rpc: "admin_set_hours",
     fields: [
       f("p_hours", "Weekly hours", "hours"),
@@ -631,8 +621,7 @@ export const operations = {
   },
   template: {
     title: "Transactional message",
-    description:
-      "Editable text is not a paid WhatsApp template. Keep {order_number}, {total}, and {tracking_url} placeholders when needed.",
+    description: "",
     rpc: "admin_set_message_template",
     fields: [
       f("p_event_type", "Event", "select", {

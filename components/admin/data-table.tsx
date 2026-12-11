@@ -1,4 +1,5 @@
 "use client";
+import { orderNumber } from "@/lib/order-number";
 import { useCopy } from "@/i18n/use-copy";
 
 import { useAdminFormat } from "@/i18n/use-admin-format";
@@ -191,7 +192,7 @@ export function DataTable({
                 href={`/admin/orders/${text(row.original.order_id ?? row.original.id)}`}
                 className="font-medium underline-offset-4 hover:underline"
               >
-                #{text(value)}
+                #{orderNumber(value)}
               </Link>
             );
           if (c.kind === "customer")

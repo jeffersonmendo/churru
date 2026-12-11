@@ -11,6 +11,7 @@ import {
   Logout01Icon,
   Store01Icon,
   LockPasswordIcon,
+  Sun03Icon,
 } from "@hugeicons/core-free-icons";
 import {
   DropdownMenu,
@@ -20,7 +21,11 @@ import {
   DropdownMenuLabel,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubTrigger,
+  DropdownMenuSubContent,
 } from "@/components/ui/dropdown-menu";
+import { ThemeMenuItems } from "@/components/mode-toggle";
 import { SidebarMenuButton, useSidebar } from "@/components/ui/sidebar";
 import { Spinner } from "@/components/ui/spinner";
 import { signOut } from "@/app/auth/actions";
@@ -89,6 +94,18 @@ export function AccountMenu({
             <HugeiconsIcon icon={Store01Icon} />
             {t("viewStorefront")}{" "}
           </DropdownMenuItem>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <HugeiconsIcon icon={Sun03Icon} />
+              {t("appearance")}
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="min-w-40">
+              <ThemeMenuItems />
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuGroup>

@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { posterUrl } from "./posters";
 import type { Inbound, Reply } from "./types";
+import { configuredVehicleFlowId, vehicleScreens, vehicleSubmissionSchema } from "./vehicle-flow";
 
 export function validSignature(
   raw: Uint8Array,
@@ -29,6 +30,7 @@ const messageSchema = z.object({
     .object({
       button_reply: z.object({ id: z.string().max(256) }).optional(),
       list_reply: z.object({ id: z.string().max(256) }).optional(),
+      nfm_reply: z.object({ response_json: z.string().max(4096) }).optional(),
     })
     .optional(),
 });
@@ -65,8 +67,16 @@ export function parseWebhook(body: unknown, phoneNumberId: string): Inbound[] {
         const result = messageSchema.safeParse(raw);
         if (!result.success) continue;
         const message = result.data;
+        const formResponse = message.type === "interactive" ? message.interactive?.nfm_reply : undefined;
+        let vehicleForm: Inbound["vehicleForm"];
+        if (formResponse) {
+          try {
+            const form = vehicleSubmissionSchema.safeParse(JSON.parse(formResponse.response_json));
+            if (form.success) vehicleForm = form.data;
+          } catch { /* Invalid structured replies never become ordinary chat text. */ }
+        }
         const action =
-          message.type === "interactive"
+          message.type === "interactive" && !formResponse
             ? (message.interactive?.button_reply?.id ??
               message.interactive?.list_reply?.id)
             : undefined;
@@ -83,7 +93,8 @@ export function parseWebhook(body: unknown, phoneNumberId: string): Inbound[] {
           text:
             action ??
             (message.type === "text" ? (message.text?.body ?? "") : ""),
-          action: !!action,
+          action: !!action || !!formResponse,
+          ...(vehicleForm ? { vehicleForm } : {}),
         });
       }
     }
@@ -130,6 +141,34 @@ export function deliveryReports(body: unknown, phoneNumberId: string) {
     }),
   );
 }
+
+/** Internal routing metadata only; never include this data in delivery logs. */
+export function posterReceipts(body: unknown, phoneNumberId: string) {
+  const parsed = webhookSchema.safeParse(body);
+  if (!parsed.success) return [];
+  const schema = z.object({
+    status: z.enum(["delivered", "read"]),
+    recipient_id: z.string().regex(/^[1-9]\d{7,14}$/),
+    biz_opaque_callback_data: z.string().regex(/^selection-poster:[a-f0-9]{64}$/),
+  });
+  return parsed.data.entry.flatMap((entry) =>
+    entry.changes.flatMap((change) => {
+      if (
+        change.field !== "messages" ||
+        change.value.metadata.phone_number_id !== phoneNumberId
+      ) return [];
+      return (change.value.statuses ?? []).flatMap((raw) => {
+        const result = schema.safeParse(raw);
+        return result.success
+          ? [{
+              phone: `+${result.data.recipient_id}`,
+              callbackData: result.data.biz_opaque_callback_data,
+            }]
+          : [];
+      });
+    }),
+  );
+}
 const cut = (text: string, length: number) =>
   Array.from(text).slice(0, length).join("");
 export function messagePayloads(
@@ -144,7 +183,38 @@ export function messagePayloads(
   };
   const chars = Array.from(reply.text);
   const payloads: Record<string, unknown>[] = [];
-  // Explicit survey introduction; ordinary product lists still omit posters.
+  if (reply.vehicleForm) {
+    const flowId = configuredVehicleFlowId();
+    if (!flowId) throw new Error("Configure a published WHATSAPP_VEHICLE_FLOW_ID before sending vehicle forms.");
+    return [{
+      ...base,
+      type: "interactive",
+      interactive: {
+        type: "flow",
+        body: { text: reply.text },
+        action: {
+          name: "flow",
+          parameters: {
+            flow_message_version: "3",
+            flow_id: flowId,
+            mode: "published",
+            flow_token: reply.vehicleForm.token,
+            flow_cta: reply.vehicleForm.mode === "arrival" ? "Registrar vehículo" : "Corregir vehículo",
+            flow_action: "navigate",
+            flow_action_payload: {
+              screen: vehicleScreens[reply.vehicleForm.mode],
+              data: {
+                need_color: reply.vehicleForm.mode !== "vehicle_model",
+                need_identity: reply.vehicleForm.mode !== "vehicle_color",
+                submit_label: reply.vehicleForm.mode === "arrival" ? "Registrar llegada" : "Guardar cambios",
+              },
+            },
+          },
+        },
+      },
+    }];
+  }
+  // Explicit standalone introductions precede native list prompts.
   if (reply.introImage)
     payloads.push({
       ...base,
@@ -286,6 +356,7 @@ export function createCloudSender() {
     phone: string,
     reply: Reply,
     deadline: number,
+    callbackData?: string,
   ): Promise<string> => {
     let providerId = "";
     let accepted = false;
@@ -305,7 +376,10 @@ export function createCloudSender() {
               Authorization: `Bearer ${accessToken}`,
               "Content-Type": "application/json",
             },
-            body: JSON.stringify(payload),
+            body: JSON.stringify({
+              ...payload,
+              ...(callbackData ? { biz_opaque_callback_data: callbackData } : {}),
+            }),
             signal: AbortSignal.timeout(15_000),
           },
         );

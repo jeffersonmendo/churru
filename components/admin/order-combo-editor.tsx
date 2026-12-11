@@ -94,7 +94,6 @@ export function OrderComboEditor({
       }}
       long
       title={t("configureThisCombo")}
-      description={t("configureComboDescription")}
     >
       {line && (
         <>

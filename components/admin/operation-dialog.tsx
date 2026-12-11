@@ -8,6 +8,7 @@ import {
   useTransition,
   useRef,
   useEffect,
+  useContext,
   type ReactNode,
 } from "react";
 import { executeOperation } from "@/app/admin/actions";
@@ -23,7 +24,6 @@ import {
 import { FormField } from "./controls";
 import { CompositeFields } from "./composite-fields";
 import { ComboPriceAdjustment } from "./combo-price-adjustment";
-import { issuePreview } from "@/lib/order-issues";
 import { ImageUpload } from "./image-upload";
 import { uploadImage } from "@/lib/admin/upload-image";
 import {
@@ -33,6 +33,7 @@ import {
   FieldSet,
   FieldLegend,
   FieldDescription,
+  FieldContent,
 } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -43,7 +44,8 @@ import {
 } from "./form-overlay";
 import {
   visibleFields,
-  usesSheet,
+  fieldRows,
+  usesLongForm,
   operationPrerequisite,
 } from "@/lib/admin/form-layout";
 import { validateOperation, operationFeedback } from "@/lib/admin/validation";
@@ -65,6 +67,8 @@ import {
 } from "@hugeicons/core-free-icons";
 import { operationIcon } from "./select-icons";
 import { toast } from "@/components/ui/toast";
+import { OrderWorkflowContext } from "./order-workflow-context";
+import { OrderConfirmation } from "./order-confirmation";
 export function OperationDialog({
   operation,
   initial = {},
@@ -87,11 +91,33 @@ export function OperationDialog({
   className?: string;
 }) {
   const copy = useCopy();
+  const workflow = useContext(OrderWorkflowContext);
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
   const setOpen = onOpenChange ?? setInternalOpen;
   const [saving, setSaving] = useState(false);
   const spec = operationSpec(operation, copy);
+  if (workflow && !hideTrigger)
+    return (
+      <Button
+        variant={variant}
+        className={className}
+        onClick={() =>
+          workflow.begin({
+            operation,
+            initial,
+            label: typeof label === "string" ? label : spec.title,
+          })
+        }
+      >
+        <HugeiconsIcon
+          icon={operationIcon(operation)}
+          data-icon="inline-start"
+          aria-hidden="true"
+        />
+        {label ?? spec.title}
+      </Button>
+    );
   const content = (
     <OperationForm
       key={`${operation}:${String(initial.p_order ?? initial.p_customer ?? initial.p_id ?? "")}`}
@@ -107,7 +133,7 @@ export function OperationDialog({
       open={open}
       onOpenChange={setOpen}
       pending={saving}
-      long={usesSheet(operation, initial)}
+      long={usesLongForm(operation, initial)}
       title={spec.title}
       description={spec.description}
       trigger={
@@ -128,18 +154,22 @@ export function OperationDialog({
   );
 }
 
-function OperationForm({
+export function OperationForm({
   operation,
   initial,
   configuration,
   onClose,
   onPendingChange,
+  onSuccess,
+  workflow,
 }: {
   operation: Operation;
   initial: Record<string, unknown>;
   configuration: Row;
   onClose: () => void;
   onPendingChange: (value: boolean) => void;
+  onSuccess?: () => void | Promise<void>;
+  workflow?: { order: Row; label: string };
 }) {
   const copy = useCopy();
   const t = useTranslations("App");
@@ -190,18 +220,54 @@ function OperationForm({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [validationAttempt, setValidationAttempt] = useState(0);
   const focusedAttempt = useRef(0);
-  const showError = (description: string) =>
-    toast.add({ type: "error", title: t("unableToSave"), description });
+  const [submitError, setSubmitError] = useState("");
+  const showError = (description: string) => {
+    setSubmitError(description);
+    if (!workflow)
+      toast.add({ type: "error", title: t("unableToSave"), description });
+  };
   const [warning, setWarning] = useState<Row[]>([]);
-  const [confirm, setConfirm] = useState(false);
+  const directConfirmation = Boolean(
+    workflow && ["advance", "manualCash"].includes(operation),
+  );
+  const [confirm, setConfirm] = useState(directConfirmation);
+  const submitting = useRef(false);
   const fields = visibleFields(operation, { ...initial, ...values }).map(
     (field) => ({
       ...(spec.fields.find((localized) => localized.key === field.key) ??
         field),
       required: field.required,
+      ...(operation === "issue" && field.key === "p_kind"
+        ? {
+            options: (
+              spec.fields.find((localized) => localized.key === field.key)
+                ?.options ?? []
+            ).filter((option) =>
+              field.options?.some((allowed) => allowed.value === option.value),
+            ),
+          }
+        : {}),
     }),
   );
+  const layout = fieldRows(
+    fields.filter(
+      (field) =>
+        operation !== "combo" || field.key !== "price_adjustment_cents",
+    ),
+  );
   const form = useRef<HTMLFormElement>(null);
+  const inOrderWorkflow = Boolean(workflow);
+  useEffect(() => {
+    if (!inOrderWorkflow) return;
+    const frame = requestAnimationFrame(() => {
+      form.current
+        ?.querySelector<HTMLElement>(
+          confirm ? "button" : "input:not([type=hidden]), textarea, button",
+        )
+        ?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [confirm, inOrderWorkflow]);
   useEffect(() => {
     if (
       busy ||
@@ -247,9 +313,12 @@ function OperationForm({
       ]);
     });
   };
-  const run = () =>
+  const run = () => {
+    if (submitting.current) return;
+    submitting.current = true;
     startTransition(async () => {
       onPendingChange(true);
+      setSubmitError("");
       setErrors({});
       try {
         const input = { ...values };
@@ -292,18 +361,65 @@ function OperationForm({
           );
           return;
         }
-        toast.add({
-          type: "success",
-          title: t("changesSaved"),
-          description: t("theWorkspaceNowReflectsTheUpdatedOperation"),
-        });
-        onClose();
+        // Order workflows close on success; errors stay inline without covering the action footer.
+        if (!workflow)
+          toast.add({
+            type: "success",
+            title: t("changesSaved"),
+            description: t("theWorkspaceNowReflectsTheUpdatedOperation"),
+          });
+        if (onSuccess) await onSuccess();
+        else onClose();
       } catch {
         showError(t("connectionInterruptedRetryWithoutChangingTheFormToReuse"));
       } finally {
+        submitting.current = false;
         onPendingChange(false);
       }
     });
+  };
+  if (workflow && confirm)
+    return (
+      <form
+        ref={form}
+        className="flex min-h-0 flex-1 flex-col overflow-clip"
+        onSubmit={(event) => {
+          event.preventDefault();
+          run();
+        }}
+      >
+        <FormOverlayBody>
+          <div className="flex flex-col gap-5" data-order-confirmation>
+            <OrderConfirmation
+              order={workflow.order}
+              operation={operation}
+              input={{ ...initial, ...values }}
+            />
+            {submitError && (
+              <Alert variant="destructive" role="alert">
+                <AlertDescription>{submitError}</AlertDescription>
+              </Alert>
+            )}
+          </div>
+        </FormOverlayBody>
+        <FormOverlayFooter>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={() => (directConfirmation ? onClose() : setConfirm(false))}
+          >
+            {t("goBack")}
+          </Button>
+          <Button type="submit" disabled={busy}>
+            {busy ? <Spinner data-icon="inline-start" /> : null}
+            {busy
+              ? t("saving")
+              : t("confirmOrderAction", { action: workflow.label })}
+          </Button>
+        </FormOverlayFooter>
+      </form>
+    );
   return (
     <>
       <form
@@ -343,7 +459,7 @@ function OperationForm({
             return;
           }
           setErrors({});
-          if (spec.confirm) setConfirm(true);
+          if (spec.confirm || workflow) setConfirm(true);
           else run();
         }}
         className="flex min-h-0 flex-1 flex-col overflow-clip"
@@ -356,184 +472,170 @@ function OperationForm({
                 {t("reviewTheHighlightedFieldsYourChangesHaveNotBeen")}{" "}
               </FieldDescription>
             )}
-            {operation === "advance" && Boolean(initial.p_target) && (
-              <p className="text-sm">
-                {t("nextStage")} <strong>{String(initial.p_target)}</strong>
+            {submitError && (
+              <Alert variant="destructive" role="alert">
+                <AlertDescription>{submitError}</AlertDescription>
+              </Alert>
+            )}
+            {workflow && (
+              <p className="text-sm text-muted-foreground">
+                {t("orderActionReview")}
               </p>
             )}
-            <FieldGroup className="@md/field-group:grid @md/field-group:grid-cols-2">
-              {fields.map((field) => {
-                if (
-                  operation === "combo" &&
-                  field.key === "price_adjustment_cents"
-                )
-                  return null;
-                if (
-                  operation === "combo" &&
-                  field.key === "price_adjustment_bps"
-                ) {
-                  const adjustmentField =
-                    comboAdjustmentMode === "usd"
-                      ? spec.fields.find(
-                          (f) => f.key === "price_adjustment_cents",
-                        )!
-                      : field;
-                  return (
-                    <ComboPriceAdjustment
-                      key={field.key}
-                      spec={adjustmentField}
-                      mode={comboAdjustmentMode}
-                      value={values[adjustmentField.key]}
-                      error={errors[adjustmentField.key]}
-                      onChange={(value) => change(adjustmentField.key, value)}
-                      onModeChange={(mode) => {
-                        if (mode === comboAdjustmentMode) return;
-                        setComboAdjustmentMode(mode);
-                        setValues((previous) => ({
-                          ...previous,
-                          price_adjustment_bps: "0.00",
-                          price_adjustment_cents: "0.00",
-                        }));
-                        setKey(crypto.randomUUID());
-                        setErrors((previous) => {
-                          const next = { ...previous };
-                          delete next.price_adjustment_bps;
-                          delete next.price_adjustment_cents;
-                          return next;
-                        });
-                      }}
-                    />
-                  );
-                }
-                if (
-                  operation === "declareZelle" &&
-                  field.key === "p_amount_cents" &&
-                  !editingTransferAmount &&
-                  transferAmount !== undefined &&
-                  transferAmount > 0
-                )
-                  return (
-                    <Field key={field.key}>
-                      <FieldLabel>{t("transferAmount")}</FieldLabel>
-                      <output
-                        aria-label={t("transferAmount")}
-                        className="text-lg font-semibold"
-                      >
-                        {money(transferAmount)}
-                      </output>
-                      <FieldDescription>
-                        {t("transferAmountFromOrder")}
-                      </FieldDescription>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => setEditingTransferAmount(true)}
-                      >
-                        {t("changeTransferAmount")}
-                      </Button>
-                    </Field>
-                  );
-                if (field.kind === "image")
-                  return (
-                    <ImageUpload
-                      key={field.key}
-                      spec={field}
-                      value={String(values[field.key] ?? "")}
-                      onChange={(file) => {
-                        setImageFiles((previous) => ({
-                          ...previous,
-                          [field.key]: file,
-                        }));
-                        delete uploadedImages.current[field.key];
-                        change(field.key, file ? values[field.key] : "");
-                      }}
-                      error={errors[field.key]}
-                      disabled={busy}
-                    />
-                  );
-                const options = field.source
-                  ? rows(configuration[field.source]).map((row) => ({
-                      value: text(row.id),
-                      label: text(row.name),
-                    }))
-                  : undefined;
-                if (
-                  [
-                    "groups",
-                    "consumables",
-                    "purchase-items",
-                    "hours",
-                    "exceptions",
-                  ].includes(field.kind ?? "")
-                )
-                  return (
-                    <CompositeFields
-                      key={field.key}
-                      operation={operation}
-                      kind={field.kind!}
-                      name={field.key}
-                      label={field.label}
-                      description={field.help}
-                      errors={errors}
-                      validationAttempt={validationAttempt}
-                      value={values[field.key]}
-                      onChange={(value) => change(field.key, value)}
-                      products={products}
-                    />
-                  );
-                return (
-                  <FormField
-                    key={field.key}
-                    spec={field}
-                    value={values[field.key]}
-                    className={
-                      ["textarea", "reason", "boolean", "url", "tags"].includes(
-                        field.kind ?? "",
-                      )
-                        ? "@md/field-group:col-span-2"
-                        : undefined
-                    }
-                    onChange={(value) => change(field.key, value)}
-                    options={options}
-                    error={errors[field.key]}
-                  />
-                );
-              })}
-            </FieldGroup>
-            {operation === "issue" &&
-            values.p_kind &&
-            values.p_kind !== "other" ? (
-              <Field>
-                <FieldLabel>{copy("Message to the customer")}</FieldLabel>
-                <output
-                  className="whitespace-pre-wrap text-sm"
-                  aria-live="polite"
+            {!workflow &&
+              operation === "advance" &&
+              Boolean(initial.p_target) && (
+                <p className="text-sm">
+                  {t("nextStage")} <strong>{String(initial.p_target)}</strong>
+                </p>
+              )}
+            <FieldGroup>
+              {layout.map((row) => (
+                <FieldGroup
+                  key={row[0].key}
+                  className={
+                    row.length === 2
+                      ? "@md/field-group:grid @md/field-group:grid-cols-2 @md/field-group:items-start @md/field-group:gap-x-5 @md/field-group:gap-y-3"
+                      : undefined
+                  }
                 >
-                  {issuePreview(
-                    String(values.p_kind),
-                    initial.order_number,
-                    Number(initial.total_cents) || 0,
-                    (() => {
-                      try {
-                        return parseMoney(
-                          String(values.p_received_cents ?? ""),
-                        );
-                      } catch {
-                        return undefined;
-                      }
-                    })(),
-                  ) ||
-                    copy(
-                      "Enter the received amount to preview the instructions.",
-                    )}
-                </output>
-                <FieldDescription>
-                  {copy(
-                    "Sending this report requests the correction automatically. The customer's response appears on the order.",
-                  )}
-                </FieldDescription>
-              </Field>
-            ) : null}
+                  {row.map((field) => {
+                    const pairedClass =
+                      row.length === 2
+                        ? "@md/field-group:row-span-2 @md/field-group:grid @md/field-group:grid-rows-subgrid"
+                        : undefined;
+                    if (
+                      operation === "combo" &&
+                      field.key === "price_adjustment_bps"
+                    ) {
+                      const adjustmentField =
+                        comboAdjustmentMode === "usd"
+                          ? spec.fields.find(
+                              (f) => f.key === "price_adjustment_cents",
+                            )!
+                          : field;
+                      return (
+                        <ComboPriceAdjustment
+                          key={field.key}
+                          spec={adjustmentField}
+                          mode={comboAdjustmentMode}
+                          value={values[adjustmentField.key]}
+                          error={errors[adjustmentField.key]}
+                          onChange={(value) =>
+                            change(adjustmentField.key, value)
+                          }
+                          onModeChange={(mode) => {
+                            if (mode === comboAdjustmentMode) return;
+                            setComboAdjustmentMode(mode);
+                            setValues((previous) => ({
+                              ...previous,
+                              price_adjustment_bps: "0.00",
+                              price_adjustment_cents: "0.00",
+                            }));
+                            setKey(crypto.randomUUID());
+                            setErrors((previous) => {
+                              const next = { ...previous };
+                              delete next.price_adjustment_bps;
+                              delete next.price_adjustment_cents;
+                              return next;
+                            });
+                          }}
+                        />
+                      );
+                    }
+                    if (
+                      operation === "declareZelle" &&
+                      field.key === "p_amount_cents" &&
+                      !editingTransferAmount &&
+                      transferAmount !== undefined &&
+                      transferAmount > 0
+                    )
+                      return (
+                        <Field key={field.key} className={pairedClass}>
+                          <FieldLabel>{t("transferAmount")}</FieldLabel>
+                          <FieldContent className="gap-3">
+                            <output
+                              aria-label={t("transferAmount")}
+                              className="text-lg font-semibold"
+                            >
+                              {money(transferAmount)}
+                            </output>
+                            <FieldDescription>
+                              {t("transferAmountFromOrder")}
+                            </FieldDescription>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              onClick={() => setEditingTransferAmount(true)}
+                            >
+                              {t("changeTransferAmount")}
+                            </Button>
+                          </FieldContent>
+                        </Field>
+                      );
+                    if (field.kind === "image")
+                      return (
+                        <ImageUpload
+                          key={field.key}
+                          spec={field}
+                          value={String(values[field.key] ?? "")}
+                          onChange={(file) => {
+                            setImageFiles((previous) => ({
+                              ...previous,
+                              [field.key]: file,
+                            }));
+                            delete uploadedImages.current[field.key];
+                            change(field.key, file ? values[field.key] : "");
+                          }}
+                          error={errors[field.key]}
+                          disabled={busy}
+                        />
+                      );
+                    const options = field.source
+                      ? rows(configuration[field.source]).map((row) => ({
+                          value: text(row.id),
+                          label: text(row.name),
+                        }))
+                      : undefined;
+                    if (
+                      [
+                        "groups",
+                        "consumables",
+                        "purchase-items",
+                        "hours",
+                        "exceptions",
+                      ].includes(field.kind ?? "")
+                    )
+                      return (
+                        <CompositeFields
+                          key={field.key}
+                          operation={operation}
+                          kind={field.kind!}
+                          name={field.key}
+                          label={field.label}
+                          description={field.help}
+                          errors={errors}
+                          validationAttempt={validationAttempt}
+                          value={values[field.key]}
+                          onChange={(value) => change(field.key, value)}
+                          products={products}
+                        />
+                      );
+                    return (
+                      <FormField
+                        key={field.key}
+                        spec={field}
+                        value={values[field.key]}
+                        className={pairedClass}
+                        onChange={(value) => change(field.key, value)}
+                        options={options}
+                        error={errors[field.key]}
+                      />
+                    );
+                  })}
+                </FieldGroup>
+              ))}
+            </FieldGroup>
             {warning.length > 0 && (
               <Alert>
                 <AlertTitle>{t("potentialMatchingTransfers")}</AlertTitle>

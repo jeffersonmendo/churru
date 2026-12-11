@@ -5,10 +5,15 @@ import {
   DeliveryError,
   equalSecret,
   parseWebhook,
+  posterReceipts,
   validSignature,
 } from "@/bot/cloud";
 import { processMessage, TurnBusy } from "@/bot/service";
 import { scheduleNotifications } from "@/bot/notification-kick";
+import {
+  deliverAfterPoster,
+  sendConversationReply,
+} from "@/bot/conversation-delivery";
 
 export const maxDuration = 60;
 
@@ -51,9 +56,11 @@ export async function POST(request: Request) {
   if (!validSignature(raw, request.headers.get("x-hub-signature-256"), secret))
     return new Response("Invalid signature", { status: 401 });
   let inputs;
+  let receipts;
   try {
     const body = JSON.parse(raw.toString("utf8"));
     inputs = parseWebhook(body, phoneId);
+    receipts = posterReceipts(body, phoneId);
     for (const report of deliveryReports(body, phoneId))
       console.info(
         `WhatsApp delivery status: ${report.status}; error_codes=${report.errorCodes.join(",") || "none"}`,
@@ -61,16 +68,19 @@ export async function POST(request: Request) {
   } catch {
     return new Response("Invalid payload", { status: 400 });
   }
-  if (!inputs.length) return Response.json({ received: true });
+  if (!inputs.length && !receipts.length) return Response.json({ received: true });
   try {
     const backend = createBackend();
     const sender = createCloudSender();
+    for (const receipt of receipts)
+      await deliverAfterPoster(backend, sender, receipt);
     scheduleNotifications();
     for (const input of inputs) {
       const replies = await processMessage(backend, input);
       for (const reply of replies) {
         try {
-          await sender(
+          await sendConversationReply(
+            sender,
             input.phone,
             reply,
             Date.parse(input.timestamp) + 86_400_000,

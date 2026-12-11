@@ -375,8 +375,10 @@ export function FormField({
       ) : (
         <>
           {label}
-          {control}
-          {feedback}
+          <FieldContent className="gap-3">
+            {control}
+            {feedback}
+          </FieldContent>
         </>
       )}
     </Field>

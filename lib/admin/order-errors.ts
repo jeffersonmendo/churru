@@ -28,6 +28,8 @@ export function manualOrderErrorKey(error: { code: string; message: string }) {
 }
 
 const operationErrors = {
+  "Resolve open order issues before advancing": "resolveIssuesBeforeAdvancing",
+  "Issue type is not available for this order": "issueTypeChanged",
   "Received amount does not match issue type": "issueReceivedMismatch",
   "Received amount is less than recorded payments": "issueReceivedBelowLedger",
   "Pending declaration required": "issuePendingDeclarationRequired",

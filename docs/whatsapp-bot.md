@@ -153,6 +153,89 @@ Duplicate matches require normal payment review. A supplemental customer payment
 is only a new declaration of the actual remaining balance, never verification.
 Missing payments and possible duplicates never instruct another transfer.
 
+## Concise text input
+
+The welcome explains that buttons advance the flow and text replies should
+contain only the requested value. Payer, vehicle, quantity and correction prompts
+give a short example, including validation retries and resumed saved prompts.
+Vehicle corrections ask only for the incorrect field. The admin preview, pending
+database issue messages and repeated bot prompts use the same answer format.
+
+Verified payer reuse is unchanged: when the last payment method was Zelle and a
+verified payer exists, the customer gets **Sí, misma cuenta** / **Otra cuenta**.
+Only a new/different payer requires typing a name; neither button verifies funds.
+
+## Inactive personal-combo draft
+
+`churru_personal_combo_draft` was created in Meta as **DRAFT**, with zero validation
+errors. It previews exactly two churros, one drink and two sauces, followed by a
+review screen. It is not published, sent or imported by the bot. It cannot place
+an order, reserve inventory or charge a customer. All vehicle Flows also remain
+disabled; normal ordering continues through chat buttons and text.
+
+The snapshot is `drafts/whatsapp/personal-combo-flow.json`. Its generator uses the
+real Combo Personal catalog and preserves sold-out choices as disabled, with no
+invented availability or live-price promises. The setup script supports only
+`--export` and `--create-draft`:
+
+```sh
+node --import tsx scripts/whatsapp-personal-combo-flow.mts --create-draft
+```
+
+Running it again updates only the same named draft; non-draft assets are refused.
+No production webhook, message sender, payment workflow or configuration points
+to this Flow.
+
+## Vehicle forms
+
+Current rollout: keep Flows disabled and collect all requested vehicle data by
+text. Retain the validated Meta draft for future use; do not publish or activate
+it without a new explicit request. `WHATSAPP_VEHICLE_FLOW_ID` stays empty.
+Saved form prompts automatically revert to text when forms are disabled.
+
+Only vehicle collection uses a native WhatsApp Flow. Payer names, payment-search
+details and quantity inputs remain text-based. The form has color and brand
+dropdowns (including conditional "other" fields) plus a short model field.
+Arrival requests all three; vehicle correction reports request only the fields
+that need correcting. Sending a correction never registers arrival.
+
+The static definition and server-side allowlists live in `bot/vehicle-flow.ts`.
+No data-exchange endpoint, encryption keys, database migration or new public
+route is required. Completion arrives as `interactive.nfm_reply.response_json`
+through the existing signature-verified webhook. A random token in the saved
+prompt scopes submissions to the current customer, order and requested action.
+Stale tokens, unrelated orders, incomplete/unknown values and duplicate provider
+messages cannot update a vehicle. Structured input is retained in durable turn
+recovery. Existing saved text prompts remain usable during rollout.
+
+Publish to the **explicitly configured** `WHATSAPP_BUSINESS_ACCOUNT_ID`:
+
+```sh
+npm run bot:vehicle-flow -- --check
+npm run bot:vehicle-flow -- --publish
+```
+
+The script reuses the content-addressed Flow name instead of creating duplicate
+assets. It publishes only a valid draft and prints `WHATSAPP_VEHICLE_FLOW_ID`
+only after verifying `PUBLISHED`. Set that server-only variable and restart the
+app to activate forms. Leave it empty for text collection until publication is
+available. `node --import tsx scripts/whatsapp-vehicle-flow.mts --json` exports
+the exact definition without contacting Meta.
+
+At implementation verification, Meta accepted the definition with zero
+validation errors but refused publication with `139000 / 4233020` (Blocked by
+Integrity). The valid draft was retained and activation was **not** enabled.
+This is an account eligibility restriction, not a form validation failure.
+The account's publish panel offers business verification OR sufficient
+high-quality messaging activity; its conversation counter is not a published
+eligibility threshold. Follow the account's pending requirements and contact
+Meta Support if it remains blocked. Never work around it by sending a draft to
+customers. See [Meta's Flow error reference](https://developers.facebook.com/documentation/business-messaging/whatsapp/flows/reference/error-codes).
+
+The local console supports `/vehicle {"color":"white","brand":"toyota","model":"Corolla"}`
+when forms are enabled; it attaches the current test prompt token automatically
+and never sends WhatsApp messages.
+
 ## Delivery and recovery
 
 Provider IDs become hashed, bounded command keys. A CAS session lease serializes
@@ -280,10 +363,19 @@ the text and action in one message. Plain poster replies use the text as an imag
 caption. Bodies/captions up to 1,024 characters fit without a separate text message;
 longer text is preserved in separate text chunks, never silently truncated.
 
-Lists support text headers only, so the sender omits the poster and puts the
-complete prompt, prices and selector in one interactive message when it fits.
-For example, **Elige tu bebida** and its drink options are never separated merely
-to send an image. The same rule applies to other list-based selection steps.
+Lists support text headers only. First-slot churro, drink and sauce lists send
+their captionless poster first, then the complete prompt, prices and selector.
+The webhook sends the selector only after Meta reports the poster as `delivered`
+or `read`: HTTP acceptance and `sent` do not guarantee delivery order. Other lists
+without an explicit introduction still omit the poster.
+The poster carries only an opaque digest in `biz_opaque_callback_data`. The signed,
+business-phone-scoped callback must match the current persisted selection prompt.
+The existing session CAS removes `introImage` before sending the selector, so
+duplicate/read callbacks cannot repeat it, and stale callbacks cannot restore an
+old selection. No in-memory wait, arbitrary sleep or database migration is needed.
+If delivery is unconfirmed, `CONTINUAR` resends the poster; after the selector
+checkpoint it recovers only the selector. Ambiguous HTTP outcomes are not retried
+automatically, following the existing inbound-turn delivery policy.
 All choices are retained instead of dropping navigation or limiting selection to
 three buttons. Bodies above 1,024 characters still require separate text chunks,
 and lists above ten options still require pagination without dropping options.
@@ -303,6 +395,8 @@ Payload references: [Meta reply-button messages](https://developers.facebook.com
 [CTA URL messages](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/interactive-cta-url-messages),
 [list messages](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/interactive-list-messages),
 and [image captions](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/image-messages).
+Sequencing references: [delivery sequence](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages#delivery-sequence-of-multiple-messages)
+and [status callbacks](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/status).
 
 ### Tailscale development
 

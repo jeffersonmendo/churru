@@ -197,14 +197,23 @@ export function CompositeFields({
     <FieldSet
       data-field-path={name}
       aria-invalid={!!feedback}
-      aria-describedby={`${feedbackId}-help${feedback ? ` ${feedbackId}-error` : ""}`}
+      aria-describedby={
+        [
+          description ? `${feedbackId}-help` : "",
+          feedback ? `${feedbackId}-error` : "",
+        ]
+          .filter(Boolean)
+          .join(" ") || undefined
+      }
       tabIndex={-1}
       className="@md/field-group:col-span-2"
     >
       <FieldLegend variant="label">{label}</FieldLegend>
-      <FieldDescription id={`${feedbackId}-help`}>
-        {description}
-      </FieldDescription>
+      {description && (
+        <FieldDescription id={`${feedbackId}-help`}>
+          {description}
+        </FieldDescription>
+      )}
       {feedback && (
         <FieldError id={`${feedbackId}-error`}>{feedback}</FieldError>
       )}
@@ -214,7 +223,6 @@ export function CompositeFields({
         create={create}
         title={label}
         addLabel={addLabel}
-        description={t("recordEditorDescription")}
         operation={operation}
         name={name}
         errors={errors}

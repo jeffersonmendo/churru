@@ -1,8 +1,11 @@
+import { orderNumber as displayOrderNumber } from "../lib/order-number";
 import { DeliveryError } from "./cloud";
 import defaults from "./message-defaults.json";
 import { label, readyForArrival, time, trackingUrl } from "./presentation";
 import { money, type Backend, type Reply, type Snapshot } from "./types";
 import { posters } from "./posters";
+import { isTextIssue, issueResolutionText } from "./issues";
+import { configuredVehicleFlowId, isVehicleIssue } from "./vehicle-flow";
 
 interface Notification {
   notification_id: string;
@@ -12,7 +15,7 @@ interface Notification {
   phone: string;
   event_type: string;
   message: string;
-  details?: { issue_id?: string; kind?: string };
+  details?: { issue_id?: string; kind?: string; stage?: string };
   template: string | null;
   messaging_deadline: string;
 }
@@ -28,7 +31,6 @@ const beforeKitchen = new Set([
   "payer_corrected",
   "expired",
   "feedback_requested",
-  "issue_reported",
 ]);
 
 export async function deliverNotifications(
@@ -90,7 +92,7 @@ export async function deliverNotifications(
         undefined as never,
       )) as unknown as import("./types").Menu;
       const values: Record<string, string> = {
-        order_number: String(notification.order_number),
+        order_number: displayOrderNumber(notification.order_number),
         total: money(order.total_cents),
         ready_time: time(order.estimated_ready_at, menu.business.timezone),
         kitchen_status: label(order.kitchen_status),
@@ -109,7 +111,7 @@ export async function deliverNotifications(
       const feedback =
         notification.event_type === "feedback_requested"
           ? {
-              text: `🧡 *¿Cómo estuvo tu pedido #${order.order_number}?*\n\nCuéntanos qué te pareció la experiencia y el sabor de tus churros. Tu opinión nos ayuda a mejorar.`,
+              text: `🧡 *¿Cómo estuvo tu pedido #${displayOrderNumber(order.order_number)}?*\n\nCuéntanos qué te pareció la experiencia y el sabor de tus churros. Tu opinión nos ayuda a mejorar.`,
               image: posters.rating,
               urlButton: {
                 title: "Calificar mi pedido",
@@ -123,6 +125,7 @@ export async function deliverNotifications(
           ? order.issues?.find((i) => i.id === notification.details?.issue_id)
           : undefined;
       if (
+        notification.event_type === "issue_reported" &&
         notification.details?.issue_id &&
         (!issue || issue.resolved_at || issue.responded_at)
       )
@@ -138,8 +141,10 @@ export async function deliverNotifications(
           : (notification.template ?? fallback);
       let text =
         feedback?.text ??
-        (notification.event_type === "issue_reported" && notification.message
-          ? notification.message
+        (notification.event_type === "issue_resolved"
+          ? issueResolutionText(notification.details?.kind, order, notification.details?.stage)
+          : notification.event_type === "issue_reported" && (issue?.public_message || notification.message)
+          ? (issue?.public_message || notification.message)
           : body.replace(
               /\{([a-z_]+)\}/gi,
               (placeholder, key: string) => values[key] ?? placeholder,
@@ -166,37 +171,26 @@ export async function deliverNotifications(
           ...(feedback
             ? { image: feedback.image, urlButton: feedback.urlButton }
             : {}),
-          ...(issue &&
-          [
-            "payer_request",
-            "payer_mismatch",
-            "payment_missing",
-            "vehicle_color",
-            "vehicle_model",
-            "vehicle_details",
-            "underpayment",
-          ].includes(issue.kind)
+          ...(issue?.kind === "underpayment"
             ? {
                 choices: [
                   {
-                    id: `${issue.kind === "underpayment" ? "issue_paid" : "issue"}:${issue.id}`,
-                    value: `issue:${issue.id}`,
-                    title:
-                      issue.kind === "underpayment"
-                        ? "Ya pagué el saldo"
-                        : issue.kind.startsWith("vehicle_")
-                          ? "Corregir vehículo"
-                          : "Responder solicitud",
+                    id: `issue_paid:${issue.id}`,
+                    value: `issue_paid:${issue.id}`,
+                    title: "Ya pagué el saldo",
                   },
                 ],
               }
+            : {}),
+          ...(configuredVehicleFlowId() && issue && isVehicleIssue(issue.kind)
+            ? { choices: [{ id: `issue:${issue.id}`, value: `issue:${issue.id}`, title: "Corregir vehículo" }] }
             : {}),
           ...(notification.event_type === "ready" && readyForArrival(order)
             ? { image: posters.pickup }
             : notification.event_type === "delivered"
               ? { image: posters.thanks }
               : {}),
-          ...(tracking
+          ...(tracking && !(issue && (isTextIssue(issue.kind) || issue.kind === "underpayment"))
             ? { urlButton: { title: "Ver mi pedido", url: tracking } }
             : {}),
           ...(notification.event_type === "ready" && readyForArrival(order)

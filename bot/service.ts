@@ -31,6 +31,7 @@ const recoverable = new Set([
   "Order is not awaiting pickup",
   "Declaration unavailable",
   "Issue unavailable",
+  "Invalid payment search response",
   "Feedback unavailable",
   "Invalid payer name",
   "Experience rating required",
@@ -48,7 +49,9 @@ export async function processMessage(
     p_provider_id: input.id,
     p_phone: input.phone,
     p_received_at: input.timestamp,
-    p_payload: json({ text: input.text, action: !!input.action }),
+    p_payload: json({ text: input.text, action: !!input.action,
+      ...(input.vehicleForm ? { vehicleForm: input.vehicleForm } : {}),
+    }),
   })) as { processed: boolean };
   if (receipt.processed) return [];
   const replies: Reply[] = [];

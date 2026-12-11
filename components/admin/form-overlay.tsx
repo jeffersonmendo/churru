@@ -1,32 +1,11 @@
 "use client";
+
 import { useTranslations } from "next-intl";
-import {
-  createContext,
-  useContext,
-  type ReactElement,
-  type ReactNode,
-} from "react";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogTrigger,
-  DialogContent,
-  DialogHeader,
-  DialogFooter,
-  DialogTitle,
-  DialogDescription,
-} from "@/components/ui/dialog";
-import {
-  Sheet,
-  SheetTrigger,
-  SheetContent,
-  SheetHeader,
-  SheetFooter,
-  SheetTitle,
-  SheetDescription,
-} from "@/components/ui/sheet";
 import {
   Drawer,
   DrawerTrigger,
@@ -37,10 +16,6 @@ import {
   DrawerDescription,
   DrawerClose,
 } from "@/components/ui/drawer";
-const OverlayModeContext = createContext<"dialog" | "sheet" | "drawer">(
-  "dialog",
-);
-const OverlayDepthContext = createContext(0);
 
 export function FormOverlayBody({ children }: { children: ReactNode }) {
   return (
@@ -54,23 +29,17 @@ export function FormOverlayBody({ children }: { children: ReactNode }) {
 }
 
 export function FormOverlayFooter({ children }: { children: ReactNode }) {
-  const mode = useContext(OverlayModeContext);
-  const Footer =
-    mode === "drawer"
-      ? DrawerFooter
-      : mode === "sheet"
-        ? SheetFooter
-        : DialogFooter;
   return (
-    <Footer
+    <DrawerFooter
       data-slot="form-overlay-footer"
       className="flex shrink-0 flex-row flex-wrap items-center justify-between gap-3 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:justify-between sm:px-6 [&>button]:h-auto [&>button]:min-h-9 [&>button]:max-w-full [&>button]:whitespace-normal"
     >
       {children}
-    </Footer>
+    </DrawerFooter>
   );
 }
 
+/** The same right-side Drawer owns forms on desktop and mobile. */
 export function FormOverlay({
   open,
   onOpenChange,
@@ -86,81 +55,51 @@ export function FormOverlay({
   pending?: boolean;
   long?: boolean;
   title: string;
-  description: string;
+  description?: string;
   trigger?: ReactElement;
   children: ReactNode;
 }) {
   const t = useTranslations("App");
-  const mobile = useIsMobile();
-  const depth = useContext(OverlayDepthContext);
-  const change = (value: boolean) => {
-    if (!pending) onOpenChange(value);
+  const change: ComponentProps<typeof Drawer>["onOpenChange"] = (
+    value,
+    details,
+  ) => {
+    if (pending) {
+      details.cancel();
+      return;
+    }
+    onOpenChange(value);
   };
-  if (mobile)
-    return (
-      <OverlayDepthContext value={depth + 1}>
-        <OverlayModeContext value="drawer">
-          <Drawer open={open} onOpenChange={change} showSwipeHandle>
-            {trigger && <DrawerTrigger render={trigger} />}
-            <DrawerContent className="overflow-clip">
-              <DrawerHeader className="shrink-0">
-                <DrawerTitle>{title}</DrawerTitle>
-                <DrawerDescription>{description}</DrawerDescription>
-                <DrawerClose
-                  render={<Button variant="ghost" disabled={pending} />}
-                >
-                  {t("closeForm")}{" "}
-                </DrawerClose>
-              </DrawerHeader>
-              {children}
-            </DrawerContent>
-          </Drawer>
-        </OverlayModeContext>
-      </OverlayDepthContext>
-    );
-  if (long)
-    return (
-      <OverlayDepthContext value={depth + 1}>
-        <OverlayModeContext value="sheet">
-          <Sheet open={open} onOpenChange={change}>
-            {trigger && <SheetTrigger render={trigger} />}
-            <SheetContent
-              side="right"
-              showCloseButton={!pending}
-              className={cn(
-                "gap-0 overflow-clip data-[side=right]:w-full",
-                depth
-                  ? "data-[side=right]:sm:max-w-lg"
-                  : "data-[side=right]:sm:max-w-xl",
-              )}
-            >
-              <SheetHeader className="shrink-0 pr-12">
-                <SheetTitle>{title}</SheetTitle>
-                <SheetDescription>{description}</SheetDescription>
-              </SheetHeader>
-              {children}
-            </SheetContent>
-          </Sheet>
-        </OverlayModeContext>
-      </OverlayDepthContext>
-    );
   return (
-    <OverlayDepthContext value={depth + 1}>
-      <OverlayModeContext value="dialog">
-        <Dialog open={open} onOpenChange={change}>
-          {trigger && <DialogTrigger render={trigger} />}
-          <DialogContent
-            showCloseButton={!pending}
-            className="flex max-h-[90dvh] flex-col gap-0 overflow-clip p-0 sm:max-w-lg"
+    <Drawer open={open} onOpenChange={change} swipeDirection="right">
+      {trigger && <DrawerTrigger render={trigger} />}
+      <DrawerContent
+        className={cn(
+          "overflow-clip data-[swipe-axis=x]:[--drawer-content-height:100dvh] data-[swipe-axis=x]:[--drawer-content-width:100%]",
+          long
+            ? "data-[swipe-axis=x]:sm:[--drawer-content-width:36rem]"
+            : "data-[swipe-axis=x]:sm:[--drawer-content-width:32rem]",
+        )}
+      >
+        <DrawerHeader className="relative shrink-0 px-4 pt-5 pb-2 pr-14 sm:pl-6">
+          <DrawerTitle>{title}</DrawerTitle>
+          {description && <DrawerDescription>{description}</DrawerDescription>}
+          <DrawerClose
+            render={
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                disabled={pending}
+                className="absolute top-4 right-4"
+              />
+            }
           >
-            <DialogHeader className="shrink-0 px-4 pt-6 pb-2 pr-12 sm:pl-6">
-              <DialogTitle>{title}</DialogTitle>
-              <DialogDescription>{description}</DialogDescription>
-            </DialogHeader>
-            {children}
-          </DialogContent>
-        </Dialog>
-      </OverlayModeContext>
-    </OverlayDepthContext>
+            <HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" />
+            <span className="sr-only">{t("close")}</span>
+          </DrawerClose>
+        </DrawerHeader>
+        {children}
+      </DrawerContent>
+    </Drawer>
   );
 }

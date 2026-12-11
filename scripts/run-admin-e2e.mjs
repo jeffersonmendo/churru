@@ -18,9 +18,15 @@ import { randomBytes } from "node:crypto";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const suite = process.argv[2] ?? "admin";
 if (
-  !["admin", "service", "realtime", "tracking", "pricing", "guided"].includes(
-    suite,
-  )
+  ![
+    "admin",
+    "service",
+    "realtime",
+    "tracking",
+    "pricing",
+    "guided",
+    "cards",
+  ].includes(suite)
 )
   throw new Error("Unknown isolated browser test suite.");
 const projectId = `churru-e2e-${randomBytes(6).toString("hex")}`;
@@ -252,15 +258,17 @@ export default { ...config, turbopack: { ...config.turbopack, root: ${JSON.strin
       [
         join(
           root,
-          suite === "guided"
-            ? "scripts/test-guided-issues.mjs"
-            : suite === "service"
-              ? "scripts/test-service.mjs"
-              : suite === "tracking"
-                ? "scripts/test-tracking.mjs"
-                : suite === "pricing"
-                  ? "scripts/test-pricing.mjs"
-                  : "scripts/test-admin.mjs",
+          suite === "cards"
+            ? "scripts/test-order-cards.mjs"
+            : suite === "guided"
+              ? "scripts/test-guided-issues.mjs"
+              : suite === "service"
+                ? "scripts/test-service.mjs"
+                : suite === "tracking"
+                  ? "scripts/test-tracking.mjs"
+                  : suite === "pricing"
+                    ? "scripts/test-pricing.mjs"
+                    : "scripts/test-admin.mjs",
         ),
       ],
       {

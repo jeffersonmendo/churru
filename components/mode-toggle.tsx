@@ -19,8 +19,35 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-export function ModeToggle() {
+export function ThemeMenuItems() {
   const { theme, setTheme } = useTheme();
+  const t = useTranslations("App");
+
+  return (
+    <DropdownMenuGroup>
+      <DropdownMenuLabel>{t("appearance")}</DropdownMenuLabel>
+      <DropdownMenuRadioGroup
+        value={theme ?? "system"}
+        onValueChange={setTheme}
+      >
+        <DropdownMenuRadioItem value="light" closeOnClick>
+          <HugeiconsIcon icon={Sun03Icon} />
+          {t("themeLight")}
+        </DropdownMenuRadioItem>
+        <DropdownMenuRadioItem value="dark" closeOnClick>
+          <HugeiconsIcon icon={Moon02Icon} />
+          {t("themeDark")}
+        </DropdownMenuRadioItem>
+        <DropdownMenuRadioItem value="system" closeOnClick>
+          <HugeiconsIcon icon={ComputerIcon} />
+          {t("themeSystem")}
+        </DropdownMenuRadioItem>
+      </DropdownMenuRadioGroup>
+    </DropdownMenuGroup>
+  );
+}
+
+export function ModeToggle() {
   const t = useTranslations("App");
 
   return (
@@ -42,26 +69,7 @@ export function ModeToggle() {
         />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-40">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>{t("appearance")}</DropdownMenuLabel>
-          <DropdownMenuRadioGroup
-            value={theme ?? "system"}
-            onValueChange={setTheme}
-          >
-            <DropdownMenuRadioItem value="light" closeOnClick>
-              <HugeiconsIcon icon={Sun03Icon} />
-              {t("themeLight")}
-            </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="dark" closeOnClick>
-              <HugeiconsIcon icon={Moon02Icon} />
-              {t("themeDark")}
-            </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="system" closeOnClick>
-              <HugeiconsIcon icon={ComputerIcon} />
-              {t("themeSystem")}
-            </DropdownMenuRadioItem>
-          </DropdownMenuRadioGroup>
-        </DropdownMenuGroup>
+        <ThemeMenuItems />
       </DropdownMenuContent>
     </DropdownMenu>
   );

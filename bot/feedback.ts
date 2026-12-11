@@ -1,3 +1,4 @@
+import { orderNumber as displayOrderNumber } from "../lib/order-number";
 import type { Reply } from "./types";
 import { posters } from "./posters";
 
@@ -11,8 +12,8 @@ export function feedbackPrompt(
     ...(dimension === "experience" ? { introImage: posters.rating } : {}),
     text:
       dimension === "experience"
-        ? `🧡 *¿Cómo fue tu experiencia con el pedido #${orderNumber}?*\n\nElige una carita para calificarnos del 1 al 5. Después te preguntaremos por el sabor de los churros.`
-        : `😋 *¿Qué tan ricos te parecieron los churros del pedido #${orderNumber}?*\n\nElige una carita del 1 al 5.`,
+        ? `🧡 *¿Cómo fue tu experiencia con el pedido #${displayOrderNumber(orderNumber)}?*\n\nElige una carita para calificarnos del 1 al 5. Después te preguntaremos por el sabor de los churros.`
+        : `😋 *¿Qué tan ricos te parecieron los churros del pedido #${displayOrderNumber(orderNumber)}?*\n\nElige una carita del 1 al 5.`,
     choices: [
       "😞 1 · Muy mala",
       "🙁 2 · Mala",

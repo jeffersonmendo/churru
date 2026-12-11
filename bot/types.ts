@@ -1,5 +1,6 @@
 import type { Database, Json } from "../lib/database.types";
 import type { PosterPath } from "./posters";
+import type { VehicleMode, VehicleSubmission } from "./vehicle-flow";
 
 export type Functions = Database["api"]["Functions"];
 export interface Backend {
@@ -14,6 +15,7 @@ export interface Inbound {
   timestamp: string;
   text: string;
   action?: boolean;
+  vehicleForm?: VehicleSubmission;
 }
 export interface Choice {
   id: string;
@@ -28,6 +30,7 @@ export interface Reply {
   introImage?: PosterPath;
   choices?: Choice[];
   urlButton?: { title: string; url: string };
+  vehicleForm?: { mode: VehicleMode; token: string };
 }
 export interface Selection {
   group_id: string;
@@ -105,6 +108,9 @@ export interface Quote {
   }[];
 }
 export interface Order {
+  received_cents?: number;
+  refunded_cents?: number;
+  balance_due_cents?: number;
   issues?: Issue[];
   feedback?: { experience: number | null; taste: number | null } | null;
   items?: Quote["items"];

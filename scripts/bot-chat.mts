@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { createBackend } from "../bot/backend";
 import { processMessage } from "../bot/service";
 import type { Reply } from "../bot/types";
+import { vehicleSubmissionSchema } from "../bot/vehicle-flow";
 
 nextEnv.loadEnvConfig(process.cwd());
 const host = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "http://invalid")
@@ -28,17 +29,25 @@ const terminal = createInterface({
 let prompt: Reply | undefined;
 async function submit(text: string) {
   const choice = prompt?.choices?.find((_, i) => text === String(i + 1));
+  const vehicleForm = prompt?.vehicleForm && text.startsWith("/vehicle ")
+    ? vehicleSubmissionSchema.parse({
+        ...JSON.parse(text.slice(9)), flow_token: prompt.vehicleForm.token,
+      })
+    : undefined;
   const replies = await processMessage(backend, {
     id: `console:${randomUUID()}`,
     phone,
     timestamp: new Date().toISOString(),
-    text: choice?.id ?? text,
-    action: !!choice,
+    text: vehicleForm ? "" : choice?.id ?? text,
+    action: !!choice || !!vehicleForm,
+    ...(vehicleForm ? { vehicleForm } : {}),
   });
   for (const reply of replies) {
     if (reply.introImage) console.log(`\n  [Image] ${reply.introImage}`);
     if (reply.image) console.log(`\n  [Image] ${reply.image}`);
     console.log(`\nChurru: ${reply.text}`);
+    if (reply.vehicleForm)
+      console.log('  [Vehicle form] /vehicle {"color":"white","brand":"toyota","model":"Corolla"}');
     reply.choices?.forEach((choice, i) =>
       console.log(
         `  ${i + 1}. ${choice.title}${choice.description ? ` — ${choice.description}` : ""}`,

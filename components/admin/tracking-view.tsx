@@ -1,4 +1,5 @@
 "use client";
+import { orderNumber } from "@/lib/order-number";
 
 import { SelectionPrice } from "./selection-price";
 import { ComboAdjustmentLine } from "./combo-adjustment-line";
@@ -180,10 +181,10 @@ export function TrackingView({
                 <p
                   className="shrink-0 text-sm font-medium text-muted-foreground"
                   aria-label={t("orderNumber", {
-                    number: text(o.order_number),
+                    number: orderNumber(o.order_number),
                   })}
                 >
-                  #{text(o.order_number)}
+                  #{orderNumber(o.order_number)}
                 </p>
               </div>
 

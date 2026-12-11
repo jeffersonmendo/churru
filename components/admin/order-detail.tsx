@@ -1,4 +1,5 @@
 "use client";
+import { orderNumber } from "@/lib/order-number";
 
 import { useCopy } from "@/i18n/use-copy";
 import { useAdminFormat } from "@/i18n/use-admin-format";
@@ -58,7 +59,7 @@ export function OrderDetail({ order: o }: { order: Row }) {
         {t("backToOrders")}{" "}
       </Button>
       <PageHeading
-        title={t("orderValue", { v0: text(o.order_number) })}
+        title={t("orderValue", { v0: orderNumber(o.order_number) })}
         description={t("receivedDetails", {
           phone: text(customer.whatsapp_phone),
           source: label(o.source),
@@ -358,6 +359,7 @@ export function OrderDetail({ order: o }: { order: Row }) {
               p_order: o.id,
               order_number: o.order_number,
               total_cents: o.total_cents,
+              issue_order: o,
             }}
             label={t("reportIssue")}
           />

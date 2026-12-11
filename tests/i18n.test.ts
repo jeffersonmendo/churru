@@ -14,6 +14,10 @@ import { operationSpec } from "../lib/admin/operations";
 import { operationFeedback, validateOperation } from "../lib/admin/validation";
 import { money, dateTime } from "../lib/admin/format";
 import { BusinessStatus } from "../components/admin/business-status";
+import { OrderCard } from "../components/admin/order-card";
+import { OrderConfirmation } from "../components/admin/order-confirmation";
+import { ServiceSummary } from "../components/admin/service-summary";
+import { ServiceConnectionNotice } from "../components/admin/service-live-status";
 import { DataTable, StatusBadge } from "../components/admin/data-table";
 
 function translator(locale: "en" | "es") {
@@ -40,6 +44,104 @@ function render(element: React.ReactNode, locale: "en" | "es" = "es") {
   );
 }
 
+test("service summary renders four actionable cards with counts independent of order volume", () => {
+  for (const locale of routing.locales) {
+    const t = translator(locale);
+    const html = render(
+      createElement(ServiceSummary, {
+        orders: [
+          {
+            status: "confirmed",
+            kitchen_status: "preparing",
+            arrived_at: "2026-12-07T12:00:00Z",
+            components: [{ category: "churros", quantity: 2 }],
+          },
+          {
+            status: "confirmed",
+            kitchen_status: "queued",
+            components: [{ category: "churros", quantity: 3 }],
+          },
+          {
+            status: "awaiting_payment",
+            components: [{ category: "churros", quantity: 10 }],
+          },
+          { status: "payment_review" },
+          { status: "cancelled" },
+        ],
+        capacity: { basket_count: 2, basket_capacity: 4 },
+      }),
+      locale,
+    );
+
+    assert.equal((html.match(/data-slot="card"/g) ?? []).length, 4);
+    assert.equal((html.match(/data-size="sm"/g) ?? []).length, 4);
+    for (const key of [
+      "needsConfirmation",
+      "customersWaiting",
+      "kitchenLoad",
+      "churrosInQueue",
+    ])
+      assert.ok(html.includes(t(key)), `${locale}.${key}`);
+    assert.ok(html.includes(t("preparingLoad", { v0: 2, v1: 8 })));
+    const values = [
+      ...html.matchAll(/data-slot="card-title"[^>]*>(.*?)<\/div>/g),
+    ].map((match) => match[1]);
+    assert.deepEqual(values, ["2", "1", "2 / 8", "3"]);
+    assert.ok(!html.includes(t("activeOrders")));
+    assert.ok(!html.includes("data-live-state"));
+  }
+});
+
+test("service connection notice only appears during reconnection", () => {
+  for (const locale of routing.locales) {
+    for (const state of ["connecting", "live"] as const)
+      assert.equal(
+        render(createElement(ServiceConnectionNotice, { state }), locale),
+        "",
+      );
+    const html = render(
+      createElement(ServiceConnectionNotice, { state: "reconnecting" }),
+      locale,
+    );
+    assert.ok(html.includes('role="status"'));
+    assert.ok(html.includes('data-live-state="reconnecting"'));
+    assert.ok(html.includes(translator(locale)("liveReconnecting")));
+  }
+});
+
+test("service workspace omits the heading and management buttons while retaining its board", () => {
+  const source = readFileSync(
+    new URL("../components/admin/service-view.tsx", import.meta.url),
+    "utf8",
+  );
+  for (const removed of ["PageHeading", "OperationDialog", "ManualOrder"])
+    assert.ok(!source.includes(removed), removed);
+  for (const retained of ["ServiceLiveStatus", "ServiceSummary", "OrderBoard"])
+    assert.ok(source.includes(`<${retained}`), retained);
+});
+
+test("shared admin header omits breadcrumbs, reload, clock, and theme while retaining other controls", () => {
+  const source = readFileSync(
+    new URL("../components/admin/shell.tsx", import.meta.url),
+    "utf8",
+  );
+  const header = source.slice(
+    source.indexOf("<header"),
+    source.indexOf("</header>"),
+  );
+  assert.ok(header);
+  assert.doesNotMatch(
+    header,
+    /t\("workspace"\)|section\?\.name|<Separator|>\/<\/span>|refreshWorkspace|RefreshIcon|router\.refresh|CaliforniaClock|ModeToggle/,
+  );
+  for (const control of [
+    "SidebarTrigger",
+    "BusinessStatus",
+    "MobileMenuButton",
+  ])
+    assert.ok(header.includes(`<${control}`), control);
+});
+
 test("checkout and nested editors reference existing messages, including sold-out products", () => {
   for (const file of [
     "order-combo-editor",
@@ -47,9 +149,14 @@ test("checkout and nested editors reference existing messages, including sold-ou
     "record-collection",
     "composite-fields",
     "order-board",
+    "order-card",
+    "order-drawer",
+    "order-confirmation",
     "order-actions",
     "customer-actions",
     "service-view",
+    "service-summary",
+    "service-live-status",
   ]) {
     const source = readFileSync(
       new URL(`../components/admin/${file}.tsx`, import.meta.url),
@@ -82,6 +189,11 @@ test("catalogs have identical keys and all ICU messages format in both languages
         phone: "+15551234567",
         source: "WhatsApp",
         date: "Nov 29",
+        number: "00042",
+        stage: "Packing",
+        minutes: 5,
+        action: "Start packing",
+        payer: "Alex",
       });
       assert.ok(message.trim(), `${locale}.${key}`);
     }
@@ -255,4 +367,97 @@ test("operational status badges use distinct semantic color variants", () => {
         `data-variant="${variant}"`,
       ),
     );
+});
+
+test("stage-specific report options and card labels are translated without changing issue kinds", () => {
+  for (const locale of routing.locales) {
+    const messages = locale === "es" ? es : en;
+    const options = operationSpec(
+      "issue",
+      createCopy(translator(locale)),
+    ).fields.find((field) => field.key === "p_kind")!.options!;
+    for (const kind of [
+      "order_delay",
+      "preparation_issue",
+      "packing_issue",
+      "pickup_issue",
+    ] as const) {
+      assert.equal(
+        options.find((option) => option.value === kind)?.label,
+        messages.Labels[kind],
+      );
+      assert.ok(translator(locale).has(`issueInstruction_${kind}`));
+    }
+  }
+});
+
+test("service cards expose only stage-specific information and one full-card trigger", () => {
+  for (const locale of routing.locales) {
+    const t = translator(locale);
+    for (const stage of [
+      "confirmation",
+      "queued",
+      "preparing",
+      "packing",
+      "ready",
+    ]) {
+      const html = render(
+        createElement(OrderCard, {
+          order: {
+            id: "order",
+            order_number: 42,
+            customer: { name: "Alex" },
+            total_cents: 2400,
+            balance_due_cents: 500,
+            status: stage === "confirmation" ? "payment_review" : "confirmed",
+            kitchen_status: stage,
+            payment_method: "cash",
+            components: [{ id: "product", name: "Cheese churro", quantity: 2 }],
+          },
+          kitchenOnly: false,
+          onOpen() {},
+        }),
+        locale,
+      );
+      assert.ok(html.includes("00042"));
+      assert.equal((html.match(/<button/g) ?? []).length, 1);
+      assert.ok(html.includes(t("openOrderDrawer", { number: "00042" })));
+      assert.equal(
+        html.includes("Cheese churro"),
+        ["preparing", "packing"].includes(stage),
+      );
+      assert.equal(
+        html.includes("data-card-payment"),
+        ["confirmation", "ready"].includes(stage),
+      );
+      assert.ok(html.includes("Alex"));
+      assert.match(html, /data-stage-time=/);
+      assert.ok(html.includes("order-card"));
+      assert.ok(!html.includes("focus-within:ring"));
+    }
+  }
+});
+
+test("report confirmation identifies the order and explicitly leaves its stage unchanged", () => {
+  for (const locale of routing.locales) {
+    const html = render(
+      createElement(OrderConfirmation, {
+        order: {
+          order_number: 42,
+          status: "confirmed",
+          kitchen_status: "ready",
+          customer: { name: "Alex" },
+          issues: [{ id: "report", kind: "vehicle_color" }],
+        },
+        operation: "resolveIssue",
+        input: { p_issue: "report", p_resolution: "Vehicle identified" },
+      }),
+      locale,
+    );
+    assert.ok(html.includes("00042"));
+    assert.ok(html.includes("Alex"));
+    assert.ok(html.includes(translator(locale)("orderReportResolved")));
+    assert.ok(html.includes("Vehicle identified"));
+    assert.ok(!html.includes(translator(locale)("orderStageIrreversible")));
+  }
 });

@@ -225,7 +225,7 @@ export type Database = {
         Returns: Json;
       };
       admin_resolve_issue: {
-        Args: { p_issue: string; p_key: string; p_resolution: string };
+        Args: { p_issue: string; p_key: string; p_resolution?: string };
         Returns: Json;
       };
       admin_resolve_notification: {

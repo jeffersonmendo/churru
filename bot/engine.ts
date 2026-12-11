@@ -1,3 +1,4 @@
+import { orderNumber as displayOrderNumber } from "../lib/order-number";
 import { createHash, randomBytes } from "node:crypto";
 import {
   json,
@@ -26,6 +27,8 @@ import {
 } from "./presentation";
 import { posters } from "./posters";
 import { feedbackPrompt } from "./feedback";
+import { isTextIssue, issueActionTitle, issueResponsePrompt, issueAcknowledgement, payerCorrectionPrompt, validPaymentSearchResponse } from "./issues";
+import { configuredVehicleFlowId, isVehicleIssue, vehicleDescription, vehicleFlowPrompt, type VehicleMode } from "./vehicle-flow";
 
 const words = (text: string) =>
   text
@@ -37,7 +40,9 @@ type Option = [value: string, title: string, description?: string];
 const active = (order: Order) =>
   ["awaiting_payment", "payment_review", "confirmed"].includes(order.status);
 const payerPrompt =
-  "*Indica el titular de la transferencia* 👤\n\nEscribe el nombre completo del titular de la cuenta desde la que pagaste.";
+  "*Indica el titular de la transferencia* 👤\n\nEscribe solo el nombre completo del titular, tal como aparece en Zelle.\n_Ejemplo: Jefferson López._";
+const quantityPrompt =
+  "🔢 Escribe solo el número de combos (1–50).\n_Ejemplo: 2._\nEl total de la bolsa no puede superar 50 combos.\nEscribe *INICIO* para volver sin cambiar la cantidad.";
 
 /** Drafts retain chronological runs for undo; completed items use unique lines. */
 const compactSelections = (
@@ -130,6 +135,20 @@ export async function advance(
     context.prompt = reply;
     return { state, context, replies: [reply] };
   };
+  const askVehicle = (mode: VehicleMode, next: string, number: number): Turn => {
+    if (!configuredVehicleFlowId())
+      return mode === "arrival"
+        ? say(`🚗 *Indica tu vehículo*\n\nEscribe solo la marca, el modelo y el color, en un mensaje.\n_Ejemplo: Toyota Corolla blanco._\n\n_Pedido #${displayOrderNumber(number)}_`, [], next)
+        : say(issueResponsePrompt(mode, number), [], next);
+    state = next;
+    const reply = vehicleFlowPrompt(mode, number);
+    context.prompt = reply;
+    return { state, context, replies: [reply] };
+  };
+  const askIssue = (kind: string, number: number): Turn =>
+    isVehicleIssue(kind)
+      ? askVehicle(kind, "issue_response", number)
+      : say(issueResponsePrompt(kind, number), [], "issue_response");
   const statusText = () => {
     switch (menu.business.status) {
       case "open":
@@ -167,7 +186,7 @@ export async function advance(
           ...(hasOrders ? ([["orders", "Ver pedido activo"]] as Option[]) : []),
         ];
     return say(
-      `${greeting} 🧡\nChurros rellenos, preparados al momento.\n\n${statusText()}${snapshot.customer.blocked ? "\nTu cuenta necesita revisión del equipo antes de crear otro pedido. Pulsa «Más opciones» para contactarnos." : ""}\n\nElige cómo quieres continuar 👇`,
+      `${greeting} 🧡\nChurros rellenos, preparados al momento.\n\n${statusText()}${snapshot.customer.blocked ? "\nTu cuenta necesita revisión del equipo antes de crear otro pedido. Pulsa «Más opciones» para contactarnos." : ""}\n\nUsa los botones para avanzar. Cuando te pidamos un dato, responde solo con ese dato.\n\nElige cómo quieres continuar 👇`,
       options,
       "welcome",
       posters.welcome,
@@ -302,7 +321,15 @@ export async function advance(
           selected.some((s) => s.product_id === product.id))
       )
         return [];
-      return [[`product:${product.id}`, plain(product.name)]];
+      const name = plain(product.name);
+      const price = option.unit_total_cents == null
+        ? "Precio por confirmar"
+        : money(option.unit_total_cents);
+      return [[
+        `product:${product.id}`,
+        name,
+        Array.from(name).length > 24 ? `${price} · ${name}` : price,
+      ]];
     });
     const productDetails = group.options
       .flatMap((option) => {
@@ -360,7 +387,7 @@ export async function advance(
     const footer = selectedNames.length
       ? `${itemContext}_Tu selección hasta ahora:_\n${selectedNames.join("\n")}`
       : itemContext.trimEnd() || `_Estás armando: ${plain(combo.name)}._`;
-    return say(
+    const turn = say(
       [
         `*${title}*${category === "churros" ? " 😋" : category === "drinks" ? " 🥤" : ""}`,
         ...details,
@@ -375,6 +402,12 @@ export async function advance(
         ? posters[category]
         : undefined,
     );
+    const reply = turn.replies[0];
+    if (reply.image && (reply.choices?.length ?? 0) > 3) {
+      reply.introImage = reply.image;
+      delete reply.image;
+    }
+    return turn;
   };
   const showOrder = (order: Order): Turn => {
     if (!active(order) && !recoverablePayment(order)) return welcome();
@@ -384,34 +417,21 @@ export async function advance(
     if (order.status === "expired" && order.payment_method === "zelle")
       options.push(["paid", "Ya realicé el pago"]);
     if (readyForArrival(order)) options.push(["arrive", "Ya llegué"]);
-    if (order.status === "payment_review" && context.declarationId)
-      options.push(["correct", "Corregir titular"]);
     const pendingIssues =
       order.issues?.filter((i) => !i.resolved_at && !i.responded_at) ?? [];
+    if (order.status === "payment_review" && context.declarationId &&
+      !pendingIssues.some((issue) => ["payer_request", "payer_mismatch"].includes(issue.kind)))
+      options.push(["correct", "Corregir titular"]);
     for (const issue of pendingIssues)
-      if (
-        [
-          "payer_request",
-          "payer_mismatch",
-          "payment_missing",
-          "vehicle_color",
-          "vehicle_model",
-          "vehicle_details",
-          "underpayment",
-        ].includes(issue.kind)
-      )
+      if (issueActionTitle(issue.kind))
         options.push([
-          `issue:${issue.id}`,
-          issue.kind === "underpayment"
-            ? "Revisar saldo"
-            : issue.kind.startsWith("vehicle_")
-              ? "Corregir vehículo"
-              : "Responder solicitud",
+          `${issue.kind === "underpayment" ? "issue_paid" : "issue"}:${issue.id}`,
+          issueActionTitle(issue.kind)!,
         ]);
     const paymentIssue = pendingIssues.find((i) => i.kind === "underpayment");
-    options.push(["home", "Inicio"]);
+    if (!active(order)) options.push(["home", "Inicio"]);
     return say(
-      `📋 *Pedido #${order.order_number}*${order.items?.length ? `\n\n${priceSummary(order.items)}\n` : ""}\nEstado: *${label(order.status)}*\nCocina: *${label(order.kitchen_status)}*\n💰 Total: *${money(order.total_cents)}*\nPago: ${label(order.payment_method)} · ${label(order.payment_status)}${active(order) ? `\n🕒 Recogida estimada: *${time(order.estimated_ready_at, menu.business.timezone)}*` : ""}${paymentIssue ? `\n\n${paymentIssue.public_message}` : order.status === "payment_review" ? "\n\n🔎 Estamos verificando el pago. *NO vuelvas a transferir.*" : ""}${order.status === "expired" ? "\n\n⏳ La reserva venció. *No transfieras ahora.* Si ya pagaste, indícalo para revisión del equipo." : ""}${order.arrived_at ? "\n\n🚗 *Tu llegada ya está registrada.* Espera en tu vehículo." : ""}`,
+      `📋 *Pedido #${displayOrderNumber(order.order_number)}*${order.items?.length ? `\n\n${priceSummary(order.items)}\n` : ""}\nEstado: *${label(order.status)}*\nCocina: *${label(order.kitchen_status)}*\n💰 Total: *${money(order.total_cents)}*\nPago: ${label(order.payment_method)} · ${label(order.payment_status)}${active(order) ? `\n🕒 Recogida estimada: *${time(order.estimated_ready_at, menu.business.timezone)}*` : ""}${paymentIssue ? `\n\n${paymentIssue.public_message}` : order.status === "payment_review" ? "\n\n🔎 Estamos verificando el pago. *NO vuelvas a transferir.*" : ""}${order.status === "expired" ? "\n\n⏳ La reserva venció. *No transfieras ahora.* Si ya pagaste, indícalo para revisión del equipo." : ""}${order.arrived_at ? "\n\n🚗 *Tu llegada ya está registrada.* Espera en tu vehículo." : ""}`,
       options,
       "order",
     );
@@ -439,7 +459,7 @@ export async function advance(
       : "";
     if (order.payment_method === "cash")
       return say(
-        `*Confirma tu pedido* 💵\n\nPagarás en efectivo al recoger.\nAl confirmar, enviaremos tu pedido a la cola de cocina.${receipt}\n\n_Pedido #${order.order_number}_\n💰 *Total: ${money(order.total_cents)}*`,
+        `*Confirma tu pedido* 💵\n\nPagarás en efectivo al recoger.\nAl confirmar, enviaremos tu pedido a la cola de cocina.${receipt}\n\n_Pedido #${displayOrderNumber(order.order_number)}_\n💰 *Total: ${money(order.total_cents)}*`,
         [["cash_confirm", "Confirmar pedido"], ...change],
         "payment",
       );
@@ -448,7 +468,7 @@ export async function advance(
     const safety =
       "Pulsa «Ya realicé el pago» únicamente después de completar la transferencia desde tu aplicación bancaria.";
     return say(
-      `*Realiza tu pago con Zelle* 🟣\n\n💰 *Importe: ${money(order.total_cents)}*\n👤 Destinatario: *${plain(instructions.recipient ?? "Consulta al equipo")}*\n📲 Número o correo:\n${(instructions.identifier ?? "Consulta al equipo").trim()}\n${instructions.instructions ? `\n${instructions.instructions}\n` : ""}\n⏳ Reserva hasta las *${time(order.reservation_expires_at, menu.business.timezone)}*.\n\n${safety}${warning && warning !== safety ? `\n${warning}` : ""}\n\n_Pedido #${order.order_number}_`,
+      `*Realiza tu pago con Zelle* 🟣\n\n💰 *Importe: ${money(order.total_cents)}*\n👤 Destinatario: *${plain(instructions.recipient ?? "Consulta al equipo")}*\n📲 Número o correo:\n${(instructions.identifier ?? "Consulta al equipo").trim()}\n${instructions.instructions ? `\n${instructions.instructions}\n` : ""}\n⏳ Reserva hasta las *${time(order.reservation_expires_at, menu.business.timezone)}*.\n\n${safety}${warning && warning !== safety ? `\n${warning}` : ""}\n\n_Pedido #${displayOrderNumber(order.order_number)}_`,
       [["paid", "Ya realicé el pago"], ...change],
       "payment",
     );
@@ -465,35 +485,91 @@ export async function advance(
         "order",
       );
     if (!readyForArrival(order)) return showOrder(order);
-    return say(
-      `*Indica tu vehículo* 🚗\n\nEscribe el color y modelo.\n_Ejemplo: Toyota Corolla blanco._\n\n_Pedido #${order.order_number} · Listo para recoger._`,
-      [],
-      "vehicle",
-    );
+    return askVehicle("arrival", "vehicle", order.order_number);
   };
-  const nudge = (): Turn => ({
-    state,
-    context,
-    replies: [
-      {
-        text: context.prompt?.choices?.length
-          ? "👆 Elige una opción para continuar. Si no ves las opciones, pulsa «Ver opciones» para mostrarlas de nuevo."
-          : state === "payer" || state === "correct_payer"
-            ? "👤 Para continuar, escribe el nombre completo del titular de la transferencia."
-            : state === "vehicle"
-              ? "🚗 Para continuar, escribe el color, la marca y el modelo de tu vehículo."
-              : state === "issue_response"
-                ? (context.prompt?.text ??
-                  "Escribe el dato solicitado para continuar.")
-                : "Para continuar, pulsa «Ver opciones» y revisa el paso actual.",
-        // Navigation does not replace the saved prompt or its selection IDs.
-        choices: [
-          { id: "CONTINUAR", title: "Ver opciones", value: "resume" },
-          { id: "INICIO", title: "Inicio", value: "home" },
-        ],
-      },
-    ],
-  });
+  const needsResponse = () => {
+    const prompt = context.prompt;
+    if (!prompt || (prompt.urlButton && !prompt.choices?.length)) return false;
+    if (
+      ["combo", "selection", "review", "edit", "item", "quantity", "method", "replace_bag"].includes(state)
+    )
+      return true;
+    const order = currentOrder();
+    if (["payment", "payer", "payer_choice", "change"].includes(state))
+      return !!order &&
+        (order.status === "awaiting_payment" || recoverablePayment(order));
+    if (state === "correct_payer")
+      return order?.status === "payment_review" && !!context.declarationId &&
+        context.declarationId === order.pending_declaration_id;
+    if (state === "vehicle") return !!order && readyForArrival(order);
+    if (state === "issue_response") return !!context.issueId && !!openIssue(context.issueId);
+    if (state === "order")
+      return !!prompt.choices?.some((choice) =>
+        choice.value.startsWith("issue:")
+          ? !!openIssue(choice.value.slice(6))
+          : choice.value.startsWith("issue_paid:")
+            ? !!openIssue(choice.value.slice(11))
+          : !!order && (
+              (choice.value === "arrive" && readyForArrival(order)) ||
+              (choice.value === "payment" && order.status === "awaiting_payment") ||
+              (choice.value === "paid" && recoverablePayment(order))
+            ),
+      );
+    return false;
+  };
+  const nudge = (): Turn => {
+    if (state === "order") {
+      const choice = context.prompt?.choices?.find((choice) =>
+        choice.value.startsWith("issue:") || choice.value.startsWith("issue_paid:"));
+      const request = choice ? openIssue(choice.value.slice(choice.value.indexOf(":") + 1)) : undefined;
+      if (request && isTextIssue(request.issue.kind)) {
+        context.issueId = request.issue.id;
+        selectOrder(request.owner);
+        return askIssue(request.issue.kind, request.owner.order_number);
+      }
+      if (request?.issue.kind === "underpayment")
+        return say(request.issue.public_message, [[`issue_paid:${request.issue.id}`, "Ya pagué el saldo"]], "order");
+    }
+    if (state === "issue_response" && context.issueId) {
+      const request = openIssue(context.issueId);
+      if (request)
+        return askIssue(request.issue.kind, request.owner.order_number);
+    }
+    // A saved prompt is not necessarily a pending decision (links and status are optional).
+    if (!needsResponse()) {
+      const order = currentOrder();
+      return state === "order" && order && active(order)
+        ? showOrder(order)
+        : welcome();
+    }
+    if (state === "vehicle" && context.prompt)
+      return { state, context, replies: [context.prompt] };
+    return {
+      state,
+      context,
+      replies: [
+        {
+          text: context.prompt?.choices?.length
+            ? "👆 Elige una opción para continuar. Si no ves las opciones, pulsa «Ver opciones» para mostrarlas de nuevo."
+            : state === "payer"
+              ? payerPrompt
+              : state === "correct_payer"
+                ? payerCorrectionPrompt
+                : state === "quantity"
+                  ? quantityPrompt
+                  : state === "issue_response"
+                    ? (context.prompt?.text ??
+                      "Escribe el dato solicitado para continuar.")
+                    : "Para continuar, pulsa «Ver opciones» y revisa el paso actual.",
+          // Navigation does not replace the saved prompt or its selection IDs.
+          choices: [
+            { id: "CONTINUAR", title: "Ver opciones", value: "resume" },
+            { id: "INICIO", title: "Inicio", value: "home" },
+          ],
+        },
+      ],
+    };
+  };
   const openIssue = (id: string) => {
     const owner = snapshot.orders.find((o) =>
       o.issues?.some((i) => i.id === id),
@@ -507,6 +583,45 @@ export async function advance(
       ? { owner, issue }
       : undefined;
   };
+  // Reconcile order prompts before greetings, callbacks or saved-prompt replay.
+  const selectedOrder = currentOrder();
+  if (
+    ["order", "payment", "payer", "payer_choice", "correct_payer", "vehicle", "change", "issue_response"].includes(state) &&
+    (!selectedOrder || (!active(selectedOrder) && !recoverablePayment(selectedOrder)))
+  ) {
+    state = "welcome";
+    delete context.orderId;
+    delete context.declarationId;
+    delete context.issueId;
+    delete context.prompt;
+  }
+  if (state === "issue_response" && (!context.issueId || !openIssue(context.issueId))) {
+    delete context.issueId;
+    delete context.prompt;
+    state = selectedOrder && active(selectedOrder) ? "order" : "welcome";
+  }
+  // Disabling forms also converts saved prompts, so CONTINUAR and a direct
+  // text answer never leave a customer waiting on an unavailable Flow.
+  if (!configuredVehicleFlowId() && context.prompt?.vehicleForm) {
+    if (state === "vehicle" && selectedOrder)
+      askVehicle("arrival", "vehicle", selectedOrder.order_number);
+    else if (state === "issue_response" && context.issueId) {
+      const request = openIssue(context.issueId);
+      if (request) askIssue(request.issue.kind, request.owner.order_number);
+    } else delete context.prompt.vehicleForm;
+  }
+  // Refresh saved free-text prompts as well as newly generated ones, without
+  // changing payer_choice buttons, selection IDs or unfinished order contents.
+  if (context.prompt && state === "payer")
+    context.prompt.text = `${payerPrompt}${selectedOrder ? `\n\n_Pedido #${displayOrderNumber(selectedOrder.order_number)}_` : ""}`;
+  if (context.prompt && state === "correct_payer") context.prompt.text = payerCorrectionPrompt;
+  if (context.prompt && state === "quantity") context.prompt.text = quantityPrompt;
+  if (context.prompt && state === "vehicle" && !configuredVehicleFlowId() && selectedOrder)
+    askVehicle("arrival", "vehicle", selectedOrder.order_number);
+  if (context.prompt && state === "issue_response" && !context.prompt.vehicleForm && context.issueId) {
+    const request = openIssue(context.issueId);
+    if (request) context.prompt.text = issueResponsePrompt(request.issue.kind, request.owner.order_number);
+  }
   const inputText = words(input.text);
   let value = input.action
     ? context.prompt?.choices?.find((c) => c.id === input.text)?.value
@@ -536,31 +651,34 @@ export async function advance(
     };
     value = commands[inputText] ?? value;
   }
-  if (
-    !input.action &&
-    /^(hola[!¡ .]*|hello|hi|buenas|buenos dias|buenas tardes|buenas noches|hey)$/.test(
-      inputText,
-    )
-  )
-    return context.prompt ? nudge() : welcome();
+  let submittedVehicle: string | null = null;
+  if (input.vehicleForm) {
+    const expected = context.prompt?.vehicleForm;
+    const request = context.issueId ? openIssue(context.issueId) : undefined;
+    if (!expected || expected.token !== input.vehicleForm.flow_token ||
+        (expected.mode === "arrival"
+          ? state !== "vehicle"
+          : state !== "issue_response" || request?.issue.kind !== expected.mode))
+      return nudge();
+    submittedVehicle = vehicleDescription(expected.mode, input.vehicleForm);
+    if (!submittedVehicle) return { state, context, replies: [context.prompt!] };
+  }
+  // New vehicle prompts require structured fields. Existing saved text prompts
+  // remain usable during rollout; payer and payment-search inputs are unchanged.
+  if (!input.action && !value && context.prompt?.vehicleForm)
+    return { state, context, replies: [context.prompt] };
   // A newly delivered request can be answered directly, without an extra click.
   // Do not reinterpret text after the customer has explicitly navigated elsewhere.
   if (!input.action && !value && state !== "issue_response") {
     const latest = snapshot.orders
       .flatMap((o) => (o.issues ?? []).map((issue) => ({ owner: o, issue })))
       .filter(
-        ({ issue }) =>
+        ({ owner, issue }) =>
           !issue.responded_at &&
           !issue.resolved_at &&
           issue.notified_at &&
-          [
-            "payer_request",
-            "payer_mismatch",
-            "payment_missing",
-            "vehicle_color",
-            "vehicle_model",
-            "vehicle_details",
-          ].includes(issue.kind),
+          (active(owner) || recoverablePayment(owner)) &&
+          isTextIssue(issue.kind),
       )
       .sort(
         (a, b) =>
@@ -574,8 +692,13 @@ export async function advance(
       context.issueId = latest.issue.id;
       context.orderId = latest.owner.id;
       state = "issue_response";
+      if (isVehicleIssue(latest.issue.kind))
+        return askIssue(latest.issue.kind, latest.owner.order_number);
+      context.prompt = { text: issueResponsePrompt(latest.issue.kind, latest.owner.order_number) };
     }
   }
+  if (!input.action && /^(hola[!¡ .]*|hello|hi|buenas|buenos dias|buenas tardes|buenas noches|hey)$/.test(inputText))
+    return nudge();
   const scoped = input.action ? input.text : value;
   if (scoped?.startsWith("rate:")) {
     const [, orderId, dimension, rawRating] = scoped.split(":");
@@ -634,7 +757,7 @@ export async function advance(
       });
       delete context.issueId;
       return say(
-        "🔎 Registramos el pago del saldo para revisión. El equipo debe verificar el ingreso. *No vuelvas a transferir.*",
+        "🔎 Registramos tu aviso de pago del saldo. El equipo debe verificar el ingreso. *No vuelvas a transferir.*",
         [["orders", "Consultar estado"]],
         "order",
       );
@@ -644,26 +767,13 @@ export async function advance(
         [`issue_paid:${id}`, "Ya pagué el saldo"],
         ["orders", "Ver pedido activo"],
       ]);
-    if (
-      ![
-        "payer_request",
-        "payer_mismatch",
-        "payment_missing",
-        "vehicle_color",
-        "vehicle_model",
-        "vehicle_details",
-      ].includes(issue.kind)
-    )
+    if (!isTextIssue(issue.kind))
       return nudge();
     context.issueId = id;
     context.orderId = owner.id;
-    return say(
-      `${issue.public_message}\n\nEscribe el dato solicitado en tu siguiente mensaje.`,
-      [],
-      "issue_response",
-    );
+    return askIssue(issue.kind, owner.order_number);
   }
-  if (state === "issue_response" && !input.action && !value) {
+  if (state === "issue_response" && ((!input.action && !value) || submittedVehicle)) {
     const request = context.issueId ? openIssue(context.issueId) : undefined;
     if (!request) {
       delete context.issueId;
@@ -681,23 +791,20 @@ export async function advance(
       : request.issue.kind.startsWith("vehicle_")
         ? 200
         : 500;
-    if (input.text.trim().length < 3 || input.text.trim().length > max)
-      return say(
-        `Escribe el dato solicitado (3–${max} caracteres).`,
-        [],
-        "issue_response",
-      );
+    if (request.issue.kind === "payment_missing" && !validPaymentSearchResponse(input.text))
+      return say(issueResponsePrompt(request.issue.kind, request.owner.order_number), [], "issue_response");
+    const response = submittedVehicle ?? input.text.trim();
+    if (response.length < 3 || response.length > max)
+      return askIssue(request.issue.kind, request.owner.order_number);
     await rpc("bot_respond_issue", {
       p_key: key("issue"),
       p_phone: input.phone,
       p_issue: request.issue.id,
-      p_response: input.text.trim(),
+      p_response: response,
     });
     delete context.issueId;
     return say(
-      request.issue.kind.startsWith("vehicle_")
-        ? "✅ Actualizamos los datos de tu vehículo para la entrega."
-        : "✅ Registramos la información para revisión. *No vuelvas a transferir.*",
+      issueAcknowledgement(request.issue.kind),
       [
         ["orders", "Ver pedido activo"],
         ...(context.items?.length || context.draft
@@ -715,26 +822,6 @@ export async function advance(
     if (order) return beginArrival(order);
   }
   if (value === "home") return welcome();
-  const selectedOrder = currentOrder();
-  if (
-    selectedOrder &&
-    !active(selectedOrder) &&
-    !recoverablePayment(selectedOrder) &&
-    [
-      "order",
-      "payment",
-      "payer",
-      "payer_choice",
-      "correct_payer",
-      "vehicle",
-      "change",
-    ].includes(state)
-  ) {
-    state = "welcome";
-    delete context.orderId;
-    delete context.declarationId;
-    delete context.prompt;
-  }
   // Old saved selectors must not replay order history after this flow changes.
   if (value === "resume" && state === "orders") value = "orders";
   if (value === "resume" && context.prompt)
@@ -871,11 +958,11 @@ export async function advance(
     }
     return say(
       orders.length
-        ? `📋 *Tus pedidos activos*\n\n${orders.map((o) => `• Pedido #${o.order_number} — ${money(o.total_cents)} · ${label(o.status)}`).join("\n")}\n\nElige el pedido que quieres consultar.`
+        ? `📋 *Tus pedidos activos*\n\n${orders.map((o) => `• Pedido #${displayOrderNumber(o.order_number)} — ${money(o.total_cents)} · ${label(o.status)}`).join("\n")}\n\nElige el pedido que quieres consultar.`
         : `🧡 No tienes pedidos activos.${menu.business.status === "open" && !snapshot.customer.blocked ? `\nPuedes hacer un nuevo pedido${snapshot.last_order_items.length ? " o repetir el último que recibiste" : ""}.` : ""}`,
       [
         ...orders.map(
-          (o) => [`order:${o.id}`, `Pedido #${o.order_number}`] as Option,
+          (o) => [`order:${o.id}`, `Pedido #${displayOrderNumber(o.order_number)}`] as Option,
         ),
         ...(snapshot.last_order_items.length &&
         menu.business.status === "open" &&
@@ -1122,7 +1209,7 @@ export async function advance(
   }
   if (state === "item" && value === "quantity")
     return say(
-      "🔢 Escribe la *cantidad de este combo* que quieres incluir (1–50).\n_El total de combos de la bolsa no puede superar 50._\nEscribe *INICIO* para volver sin cambiar la cantidad.",
+      quantityPrompt,
       [],
       "quantity",
     );
@@ -1145,7 +1232,7 @@ export async function advance(
       quantity + other > 50
     )
       return say(
-        `Escribe una cantidad entera entre *1 y ${50 - other}*.`,
+        `Escribe solo un número entero entre *1 y ${50 - other}*.\n_Ejemplo: ${Math.min(2, 50 - other)}._`,
         [],
         "quantity",
       );
@@ -1250,7 +1337,7 @@ export async function advance(
       p_order: order.id,
     });
     return say(
-      `💵 *Confirmaste el pedido #${order.order_number}.*\nPagarás *${money(order.total_cents)}* en efectivo al recoger.\nTe enviaremos el aviso de entrada a la cola con el botón para seguir tu pedido.`,
+      `💵 *Confirmaste el pedido #${displayOrderNumber(order.order_number)}.*\nPagarás *${money(order.total_cents)}* en efectivo al recoger.\nTe enviaremos el aviso de entrada a la cola con el botón para seguir tu pedido.`,
       [["orders", "Consultar estado"]],
       "order",
     );
@@ -1267,18 +1354,18 @@ export async function advance(
       snapshot.customer.last_verified_payer;
     return payer
       ? say(
-          `*Confirma la cuenta de origen* 👤\n\n¿Realizaste esta transferencia desde la cuenta de *${plain(payer)}*?\nConfirma únicamente después de transferir.\n\n_Pedido #${order.order_number}_`,
+          `*Confirma la cuenta de origen* 👤\n\n¿Realizaste esta transferencia desde la cuenta de *${plain(payer)}*?\nConfirma únicamente después de transferir.\n\n_Pedido #${displayOrderNumber(order.order_number)}_`,
           [
             ["same_payer", "Sí, misma cuenta"],
             ["other_payer", "Otra cuenta"],
           ],
           "payer_choice",
         )
-      : say(`${payerPrompt}\n\n_Pedido #${order.order_number}_`, [], "payer");
+      : say(`${payerPrompt}\n\n_Pedido #${displayOrderNumber(order.order_number)}_`, [], "payer");
   }
   if (order && state === "payer_choice" && value === "other_payer")
     return say(
-      `${payerPrompt}\n\n_Pedido #${order.order_number}_`,
+      `${payerPrompt}\n\n_Pedido #${displayOrderNumber(order.order_number)}_`,
       [],
       "payer",
     );
@@ -1293,7 +1380,7 @@ export async function advance(
         : input.text.trim();
     if (payer.length < 3 || payer.length > 120)
       return say(
-        "👤 Indica el nombre completo del titular (3–120 caracteres).",
+        `${payerPrompt}\n_Usa entre 3 y 120 caracteres._`,
         [],
         "payer",
       );
@@ -1309,7 +1396,7 @@ export async function advance(
     );
     context.declarationId = declaration.declaration_id;
     return say(
-      `🔎 *Estamos revisando tu transferencia*\n\nPedido *#${order.order_number}*\nTitular: *${plain(payer)}*\n\n${declaration.late ? "El pago fue declarado después del vencimiento. El equipo debe revisar el ingreso y la disponibilidad antes de aceptar el pedido." : "El equipo verificará el ingreso en el banco antes de enviar tu pedido a cocina."}\n\n*NO vuelvas a transferir.*`,
+      `🔎 *Estamos revisando tu transferencia*\n\nPedido *#${displayOrderNumber(order.order_number)}*\nTitular: *${plain(payer)}*\n\n${declaration.late ? "El pago fue declarado después del vencimiento. El equipo debe revisar el ingreso y la disponibilidad antes de aceptar el pedido." : "El equipo verificará el ingreso en el banco antes de enviar tu pedido a cocina."}\n\n*NO vuelvas a transferir.*`,
       [
         ["correct", "Corregir titular"],
         ["orders", "Consultar estado"],
@@ -1317,12 +1404,19 @@ export async function advance(
       "order",
     );
   }
-  if (state === "order" && value === "correct" && context.declarationId)
+  if (state === "order" && value === "correct" && context.declarationId) {
+    const request = currentOrder()?.issues?.find((issue) =>
+      ["payer_request", "payer_mismatch"].includes(issue.kind) && openIssue(issue.id));
+    if (request) {
+      context.issueId = request.id;
+      return say(issueResponsePrompt(request.kind, currentOrder()!.order_number), [], "issue_response");
+    }
     return say(
-      "*Corrige el titular de la transferencia* 👤\n\nEscribe el nombre completo correcto.\n_No hagas otra transferencia._",
+      payerCorrectionPrompt,
       [],
       "correct_payer",
     );
+  }
   if (
     state === "correct_payer" &&
     !input.action &&
@@ -1331,7 +1425,7 @@ export async function advance(
   ) {
     if (input.text.trim().length < 3 || input.text.trim().length > 120)
       return say(
-        "Indica el nombre completo (3–120 caracteres).",
+        `${payerCorrectionPrompt}\n_Usa entre 3 y 120 caracteres._`,
         [],
         "correct_payer",
       );
@@ -1342,19 +1436,20 @@ export async function advance(
       p_name: input.text.trim(),
     });
     return say(
-      "✅ *Actualizamos el titular para revisión.*\n*NO vuelvas a transferir.*",
+      issueAcknowledgement("payer_request"),
       [["orders", "Consultar estado"]],
       "order",
     );
   }
   if (order && state === "order" && value === "arrive")
     return beginArrival(order);
-  if (order && state === "vehicle" && !input.action && !value) {
+  if (order && state === "vehicle" && ((!input.action && !value) || submittedVehicle)) {
     if (!readyForArrival(order))
       return order.arrived_at ? beginArrival(order) : showOrder(order);
-    if (input.text.trim().length < 3 || input.text.trim().length > 200)
+    const vehicle = submittedVehicle ?? input.text.trim();
+    if (vehicle.length < 3 || vehicle.length > 200)
       return say(
-        "🚗 Indica el color y modelo del vehículo (3–200 caracteres).",
+        "🚗 Escribe solo la marca, el modelo y el color, en un mensaje (3–200 caracteres).\n_Ejemplo: Toyota Corolla blanco._",
         [],
         "vehicle",
       );
@@ -1362,7 +1457,7 @@ export async function advance(
       p_key: key("arrive"),
       p_phone: input.phone,
       p_order: order.id,
-      p_vehicle: input.text.trim(),
+      p_vehicle: vehicle,
     });
     return say(
       "✅ *Registramos tu llegada.*\nEspera en tu vehículo mientras el equipo realiza la entrega 🧡",
@@ -1373,6 +1468,5 @@ export async function advance(
       "order",
     );
   }
-  if (!context.prompt) return welcome();
   return nudge();
 }

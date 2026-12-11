@@ -4,6 +4,7 @@ import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
+import { useContext } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   ArrowRight01Icon,
@@ -25,6 +26,7 @@ import {
   declarationAmount,
   transferAction,
   serviceStageAction,
+  serviceIssueFocus,
 } from "@/lib/admin/service";
 import type { Operation } from "@/lib/admin/operations";
 import { useCopy } from "@/i18n/use-copy";
@@ -41,6 +43,8 @@ import {
 import { OperationDialog } from "./operation-dialog";
 import { operationIcon } from "./select-icons";
 import { localDatetime } from "./catalog";
+import { OrderWorkflowContext } from "./order-workflow-context";
+import { orderNumber } from "@/lib/order-number";
 
 export function OrderCommand({
   operation,
@@ -56,10 +60,26 @@ export function OrderCommand({
   className?: string;
 }) {
   const t = useTranslations("App");
+  const workflow = useContext(OrderWorkflowContext);
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const request = useRef<{ fingerprint: string; key: string } | null>(null);
   const locked = useRef(false);
+  if (workflow)
+    return (
+      <Button
+        className={className}
+        disabled={disabled}
+        onClick={() => workflow.begin({ operation, initial: input, label })}
+      >
+        <HugeiconsIcon
+          icon={ArrowRight01Icon}
+          data-icon="inline-start"
+          aria-hidden="true"
+        />
+        {label}
+      </Button>
+    );
   return (
     <Button
       className={className}
@@ -126,6 +146,27 @@ export function OrderPrimaryAction({
   const action = serviceStageAction(o);
   const formClassName = className;
   if (!kitchenOnly) {
+    const focus = serviceIssueFocus(o);
+    if (focus?.mode === "wait")
+      return (
+        <p className="text-center text-sm text-muted-foreground">
+          {t("issueWaitingCustomer")}
+        </p>
+      );
+    if (focus?.mode === "resolve")
+      return (
+        <OperationDialog
+          operation="resolveIssue"
+          initial={{ p_issue: focus.issue.id }}
+          label={
+            text(focus.issue.kind).startsWith("vehicle_")
+              ? t("confirmVehicleDetails")
+              : t("resolveIssue")
+          }
+          variant="default"
+          className={className}
+        />
+      );
     if (["verify", "declare"].includes(transferAction(o) ?? "")) {
       const d = declarations[0];
       return d ? (
@@ -272,6 +313,7 @@ export function OrderActionsMenu({
         p_order: id,
         order_number: o.order_number,
         total_cents: o.total_cents,
+        issue_order: o,
       },
     });
     items.push({
@@ -291,7 +333,9 @@ export function OrderActionsMenu({
               variant="ghost"
               size="icon"
               className="size-11 shrink-0 touch-manipulation"
-              aria-label={t("orderActions", { v0: text(o.order_number) })}
+              aria-label={t("orderActions", {
+                v0: orderNumber(o.order_number),
+              })}
             />
           }
         >

@@ -15,15 +15,19 @@ import {
 } from "../bot/presentation";
 import { posters, posterUrl, type PosterPath } from "../bot/posters";
 import { processMessage, TurnBusy } from "../bot/service";
+import { deliverAfterPoster, sendConversationReply } from "../bot/conversation-delivery";
+import { vehicleFlowDefinition, vehicleDescription, vehicleFlowPrompt, type VehicleSubmission } from "../bot/vehicle-flow";
 import {
   createCloudSender,
   DeliveryError,
   deliveryReports,
   messagePayloads,
   parseWebhook,
+  posterReceipts,
   validSignature,
 } from "../bot/cloud";
 import { deliverNotifications } from "../bot/notifications";
+import { issueAcknowledgement, issueResolutionText } from "../bot/issues";
 import { GET, POST } from "../app/api/whatsapp/webhook/route";
 import {
   json,
@@ -38,6 +42,8 @@ import {
   type Snapshot,
 } from "../bot/types";
 
+// A fake published ID enables native form paths without touching Meta.
+process.env.WHATSAPP_VEHICLE_FLOW_ID = "123456";
 const now = () => new Date().toISOString();
 const future = () => new Date(Date.now() + 3600000).toISOString();
 const input = (text: string, action = false): Inbound => ({
@@ -46,6 +52,10 @@ const input = (text: string, action = false): Inbound => ({
   timestamp: now(),
   text,
   action,
+});
+const vehicleInput = (snapshot: Snapshot, data: Partial<VehicleSubmission>): Inbound => ({
+  ...input("", true),
+  vehicleForm: { flow_token: snapshot.session.context.prompt!.vehicleForm!.token, ...data },
 });
 const menu = (): Menu => ({
   business: {
@@ -254,6 +264,10 @@ function fake() {
       }
       if (name === "bot_change_payment_method")
         snapshot.orders[0].payment_method = String(args.p_method);
+      if (name === "bot_respond_issue") {
+        const issue = snapshot.orders.flatMap((order) => order.issues ?? []).find((issue) => issue.id === args.p_issue);
+        if (issue) issue.responded_at = now();
+      }
       if (name === "bot_arrive" && !snapshot.orders[0].arrived_at) {
         snapshot.orders[0].arrived_at = now();
         snapshot.orders[0].vehicle_description = String(args.p_vehicle);
@@ -751,6 +765,8 @@ test("verified payer reuse is explicit and never verifies the new transfer", asy
   await choose(f.backend, f.snapshot, "method:zelle");
   await choose(f.backend, f.snapshot, "paid");
   assert.equal(f.snapshot.session.state, "payer_choice");
+  assert.deepEqual(f.snapshot.session.context.prompt!.choices!.map((choice) => choice.title), ["Sí, misma cuenta", "Otra cuenta"]);
+  assert.doesNotMatch(f.snapshot.session.context.prompt!.text, /Escribe solo/);
   assert.equal(
     f.calls.some((c) => c.name === "bot_declare_zelle"),
     false,
@@ -761,6 +777,42 @@ test("verified payer reuse is explicit and never verifies the new transfer", asy
     "Verified Test Payer",
   );
   assert.equal(f.snapshot.orders[0].status, "payment_review");
+});
+
+test("text prompts teach concise answers and retain verified-account choices", async () => {
+  const f = fake();
+  const [welcome] = await processMessage(f.backend, input("INICIO"));
+  assert.match(welcome.text, /Usa los botones para avanzar\. Cuando te pidamos un dato, responde solo con ese dato\./);
+  await build(f);
+  await choose(f.backend, f.snapshot, "checkout");
+  await choose(f.backend, f.snapshot, "method:zelle");
+  const [payer] = await choose(f.backend, f.snapshot, "paid");
+  assert.match(payer.text, /Escribe solo el nombre completo del titular, tal como aparece en Zelle/);
+  assert.match(payer.text, /Ejemplo: Jefferson López/);
+  assert.equal(payer.choices, undefined);
+  f.snapshot.session.context.prompt!.text = "Old saved payer instructions";
+  const [resumed] = await processMessage(f.backend, input("CONTINUAR"));
+  assert.equal(resumed.text, payer.text);
+  const [invalid] = await processMessage(f.backend, input("x"));
+  assert.match(invalid.text, /Escribe solo[\s\S]*Ejemplo: Jefferson López/);
+  await processMessage(f.backend, input("Jefferson López"));
+  const [correction] = await choose(f.backend, f.snapshot, "correct");
+  assert.match(correction.text, /Escribe solo el nombre completo correcto/);
+  assert.match(correction.text, /Ejemplo: Jefferson López/);
+  assert.match(correction.text, /No hagas otra transferencia/);
+
+  const repeat = fake();
+  repeat.snapshot.customer.last_verified_payer = "Verified Test Payer";
+  repeat.snapshot.customer.last_payment_method = "zelle";
+  await build(repeat);
+  await choose(repeat.backend, repeat.snapshot, "checkout");
+  await choose(repeat.backend, repeat.snapshot, "method:zelle");
+  await choose(repeat.backend, repeat.snapshot, "paid");
+  const [other] = await choose(repeat.backend, repeat.snapshot, "other_payer");
+  assert.match(other.text, /Escribe solo el nombre completo del titular/);
+  await processMessage(repeat.backend, input("Another Verified Payer"));
+  assert.equal(repeat.calls.find((call) => call.name === "bot_declare_zelle")!.args.p_payer_name, "Another Verified Payer");
+  assert.equal(repeat.snapshot.orders[0].status, "payment_review");
 });
 
 test("interrupted checkout reuses command key and random tracking token", async () => {
@@ -1428,7 +1480,7 @@ test("one active order opens directly; completed orders are not offered for brow
   );
   assert.doesNotMatch(
     f.snapshot.session.context.prompt!.text,
-    /Pedido #1|anteriores|recientes/,
+    /Pedido #00001|anteriores|recientes/,
   );
 });
 
@@ -1443,17 +1495,165 @@ test("arrival is offered only at ready and duplicate arrival actions never ask f
   assert.equal(
     f.snapshot.session.context.prompt?.choices?.some(
       (c) => c.value === "arrive",
-    ),
+    ) ?? false,
     false,
   );
   f.snapshot.orders[0].kitchen_status = "ready";
   await processMessage(f.backend, input("arrive:order", true));
   assert.equal(f.snapshot.session.state, "vehicle");
   await processMessage(f.backend, input("Toyota Corolla blanco"));
+  assert.equal(f.calls.filter((c) => c.name === "bot_arrive").length, 0);
+  const form = vehicleInput(f.snapshot, { color: "white", brand: "toyota", model: "Corolla" });
+  await processMessage(f.backend, form);
+  assert.equal(f.snapshot.orders[0].vehicle_description, "Toyota Corolla Blanco");
+  assert.deepEqual(await processMessage(f.backend, form), []);
   await processMessage(f.backend, input("arrive:order", true));
   assert.notEqual(f.snapshot.session.state, "vehicle");
   assert.match(f.snapshot.session.context.prompt!.text, /ya está registrada/);
   assert.equal(f.calls.filter((c) => c.name === "bot_arrive").length, 1);
+});
+
+test("vehicle form messages use a published native Flow and only request the fields being corrected", () => {
+  for (const mode of ["arrival", "vehicle_color", "vehicle_model", "vehicle_details"] as const) {
+    const reply = vehicleFlowPrompt(mode, 24);
+    const payloads = messagePayloads("+15550000999", reply);
+    assert.equal(payloads.length, 1);
+    const interactive = payloads[0].interactive as {
+      type: string; action: { name: string; parameters: Record<string, unknown> };
+    };
+    assert.equal(interactive.type, "flow");
+    assert.equal(interactive.action.name, "flow");
+    assert.equal(interactive.action.parameters.flow_id, "123456");
+    assert.equal(interactive.action.parameters.mode, "published");
+    assert.equal(interactive.action.parameters.flow_token, reply.vehicleForm!.token);
+    assert.deepEqual(interactive.action.parameters.flow_action_payload, {
+      screen: "VEHICLE", data: {
+        need_color: mode !== "vehicle_model", need_identity: mode !== "vehicle_color",
+        submit_label: mode === "arrival" ? "Registrar llegada" : "Guardar cambios",
+      },
+    });
+  }
+  assert.equal(vehicleFlowDefinition.screens.length, 1);
+  const definition = JSON.stringify(vehicleFlowDefinition);
+  assert.doesNotMatch(definition, /data_exchange|endpoint_uri|payer|titular/);
+  assert.match(definition, /Otra marca/);
+  assert.match(definition, /Otro color/);
+});
+
+test("vehicle submissions validate dropdown values and bounded other/model fields on the server", () => {
+  const data = { flow_token: "a".repeat(32), color: "white", brand: "toyota", model: "Corolla" };
+  assert.equal(vehicleDescription("arrival", data), "Toyota Corolla Blanco");
+  assert.equal(vehicleDescription("vehicle_color", { ...data, brand: "", model: "" }), "Blanco");
+  assert.equal(vehicleDescription("vehicle_model", { ...data, color: "" }), "Toyota Corolla");
+  assert.equal(vehicleDescription("arrival", { ...data, color: "other", other_color: "Azul claro", brand: "other", other_brand: "Lucid", model: "Air" }), "Lucid Air Azul claro");
+  for (const invalid of [
+    { ...data, brand: "unknown" }, { ...data, color: "unknown" },
+    { ...data, model: " " }, { ...data, model: "x".repeat(41) },
+    { ...data, model: "*hidden*" }, { ...data, color: "other" },
+    { ...data, brand: "other", other_brand: "x".repeat(31) },
+  ]) assert.equal(vehicleDescription("arrival", invalid), null);
+});
+
+test("webhook parsing preserves structured vehicle submissions without turning malformed forms into chat input", () => {
+  const data = { flow_token: "a".repeat(32), color: "blue", brand: "toyota", model: "Corolla", order_id: "untrusted" };
+  const body = (response: string) => ({
+    object: "whatsapp_business_account", entry: [{ changes: [{ field: "messages", value: {
+      metadata: { phone_number_id: "123" }, messages: [{
+        id: "form-message", from: "15550000999", timestamp: String(Math.floor(Date.now() / 1000)),
+        type: "interactive", interactive: { nfm_reply: { response_json: response } },
+      }],
+    } }] }],
+  });
+  const [message] = parseWebhook(body(JSON.stringify(data)), "123");
+  assert.equal(message.action, true);
+  assert.equal(message.text, "");
+  assert.deepEqual(message.vehicleForm, { flow_token: data.flow_token, color: "blue", brand: "toyota", model: "Corolla" });
+  assert.deepEqual(parseWebhook(body(JSON.stringify(data)), "other-phone"), []);
+  for (const invalid of ["{", "null", JSON.stringify({ ...data, flow_token: "wrong" }), JSON.stringify({ ...data, model: "x".repeat(101) })]) {
+    const [message] = parseWebhook(body(invalid), "123");
+    assert.equal(message.vehicleForm, undefined);
+    assert.equal(message.text, "");
+    assert.equal(message.action, true);
+  }
+});
+
+test("stale and invalid vehicle forms cannot record arrival and structured input survives receipt persistence", async () => {
+  const f = fake();
+  await build(f);
+  await choose(f.backend, f.snapshot, "checkout");
+  await choose(f.backend, f.snapshot, "method:cash");
+  await choose(f.backend, f.snapshot, "cash_confirm");
+  f.snapshot.orders[0].kitchen_status = "ready";
+  await processMessage(f.backend, input("arrive:order", true));
+  const stale = vehicleInput(f.snapshot, { color: "blue", brand: "toyota", model: "Corolla" });
+  await processMessage(f.backend, input("arrive:order", true));
+  await processMessage(f.backend, stale);
+  await processMessage(f.backend, vehicleInput(f.snapshot, { color: "other", brand: "toyota", model: "Corolla" }));
+  assert.equal(f.calls.filter((c) => c.name === "bot_arrive").length, 0);
+  const valid = vehicleInput(f.snapshot, { color: "blue", brand: "toyota", model: "Corolla" });
+  await processMessage(f.backend, valid);
+  const receipt = f.calls.find((c) => c.name === "bot_receive_message" && c.args.p_provider_id === valid.id)!;
+  assert.deepEqual((receipt.args.p_payload as Record<string, unknown>).vehicleForm, valid.vehicleForm);
+  await processMessage(f.backend, { ...valid, id: randomUUID() });
+  assert.equal(f.calls.filter((c) => c.name === "bot_arrive").length, 1);
+});
+
+test("unconfigured vehicle forms preserve text collection instead of blocking customers", async () => {
+  const previous = process.env.WHATSAPP_VEHICLE_FLOW_ID;
+  delete process.env.WHATSAPP_VEHICLE_FLOW_ID;
+  try {
+    const f = fake();
+    await build(f);
+    await choose(f.backend, f.snapshot, "checkout");
+    await choose(f.backend, f.snapshot, "method:cash");
+    await choose(f.backend, f.snapshot, "cash_confirm");
+    f.snapshot.orders[0].kitchen_status = "ready";
+    const [prompt] = await processMessage(f.backend, input("arrive:order", true));
+    assert.equal(prompt.vehicleForm, undefined);
+    assert.match(prompt.text, /Escribe solo la marca, el modelo y el color/);
+    await processMessage(f.backend, input("Toyota Corolla blanco"));
+    assert.equal(f.calls.filter((c) => c.name === "bot_arrive").length, 1);
+  } finally {
+    if (previous === undefined) delete process.env.WHATSAPP_VEHICLE_FLOW_ID;
+    else process.env.WHATSAPP_VEHICLE_FLOW_ID = previous;
+  }
+});
+
+test("disabling forms converts saved arrival and correction prompts to text without losing the answer", async () => {
+  const previous = process.env.WHATSAPP_VEHICLE_FLOW_ID;
+  delete process.env.WHATSAPP_VEHICLE_FLOW_ID;
+  try {
+    for (const mode of ["arrival", "vehicle_color", "vehicle_model", "vehicle_details"] as const) {
+      const f = fake();
+      await build(f);
+      await choose(f.backend, f.snapshot, "checkout");
+      await choose(f.backend, f.snapshot, "method:cash");
+      await choose(f.backend, f.snapshot, "cash_confirm");
+      f.snapshot.orders[0].kitchen_status = "ready";
+      f.snapshot.session.context.prompt = vehicleFlowPrompt(mode, 1);
+      f.snapshot.session.state = mode === "arrival" ? "vehicle" : "issue_response";
+      f.snapshot.session.context.orderId = "order";
+      if (mode !== "arrival") {
+        f.snapshot.session.context.issueId = "vehicle-correction";
+        f.snapshot.orders[0].issues = [{
+          id: "vehicle-correction", kind: mode, public_message: "Correct vehicle", details: {},
+          responded_at: null, resolved_at: null,
+        }];
+      }
+      const [resumed] = await processMessage(f.backend, input("CONTINUAR"));
+      assert.equal(resumed.vehicleForm, undefined);
+      assert.doesNotMatch(resumed.text, /formulario/);
+      assert.equal(f.snapshot.session.context.prompt!.vehicleForm, undefined);
+      // Also exercise a session that receives text before CONTINUAR.
+      f.snapshot.session.context.prompt = vehicleFlowPrompt(mode, 1);
+      await processMessage(f.backend, input("Toyota Corolla blanco"));
+      const rpc = mode === "arrival" ? "bot_arrive" : "bot_respond_issue";
+      assert.equal(f.calls.filter((call) => call.name === rpc).length, 1);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.WHATSAPP_VEHICLE_FLOW_ID;
+    else process.env.WHATSAPP_VEHICLE_FLOW_ID = previous;
+  }
 });
 
 test("expired Zelle payments can be declared for review without requesting another transfer", async () => {
@@ -1612,6 +1812,181 @@ test("notifications expose tracking only after acceptance and arrival only while
   assert.equal(sent.length, count, "Never send a reminder without a usable tracking link");
 });
 
+test("each issue report sends one message with only its own interaction, never a generic reply button", async () => {
+  const f = fake();
+  await build(f);
+  await choose(f.backend, f.snapshot, "checkout");
+  await choose(f.backend, f.snapshot, "method:cash");
+  const order = f.snapshot.orders[0];
+  order.status = "confirmed";
+  order.kitchen_status = "ready";
+  for (const kind of ["payer_request", "payer_mismatch", "payment_missing", "underpayment", "overpayment", "possible_duplicate", "late_payment", "review_overdue", "vehicle_color", "vehicle_model", "vehicle_details", "other"]) {
+    const issue: NonNullable<Order["issues"]>[number] = { id: `report-${kind}`, kind, public_message: `Specific request for ${kind}`, responded_at: null, resolved_at: null, details: {} };
+    order.issues = [issue];
+    const sent: Reply[] = [];
+    const backend: Backend = {
+      async rpc(name, args) {
+        if (name === "worker_claim_notifications") return json([{
+          notification_id: "report", lease_token: "lease", order_id: order.id,
+          order_number: 1, phone: "+15550000999", event_type: "issue_reported",
+          message: issue.public_message, details: { issue_id: issue.id, kind },
+          template: null, messaging_deadline: future(),
+        }]);
+        return f.backend.rpc(name, args);
+      },
+    };
+    await deliverNotifications(backend, async (_, reply) => { sent.push(reply); return "provider"; }, "https://example.test");
+    assert.equal(sent.length, 1, kind);
+    const reply = sent[0];
+    assert.equal(messagePayloads("+15550000999", reply, "https://example.test").length, 1, kind);
+    assert.doesNotMatch(JSON.stringify(reply), /Responder solicitud|Cuando estés en el lugar/);
+    if (kind === "underpayment") {
+      assert.deepEqual(reply.choices?.map((choice) => choice.title), ["Ya pagué el saldo"]);
+      assert.equal(reply.urlButton, undefined);
+    } else if (kind.startsWith("vehicle_")) {
+      assert.deepEqual(reply.choices?.map((choice) => choice.title), ["Corregir vehículo"]);
+      assert.equal(reply.urlButton, undefined);
+    } else {
+      assert.equal(reply.choices, undefined, kind);
+      const direct = kind.startsWith("payer_") || kind === "payment_missing" || kind.startsWith("vehicle_");
+      assert.equal(!!reply.urlButton, !direct, kind);
+    }
+    issue.responded_at = now();
+    sent.length = 0;
+    await deliverNotifications(backend, async (_, reply) => { sent.push(reply); return "provider"; }, "https://example.test");
+    assert.equal(sent.length, 0, "A completed request must not be resent");
+  }
+});
+
+test("manual closure uses its preserved issue kind even when resolved issues leave the snapshot", async () => {
+  const f = fake();
+  await build(f);
+  await choose(f.backend, f.snapshot, "checkout");
+  await choose(f.backend, f.snapshot, "method:cash");
+  const order = f.snapshot.orders[0];
+  order.issues = [];
+  for (const kind of ["payer_request", "payer_mismatch", "payment_missing", "underpayment", "overpayment", "possible_duplicate", "late_payment", "review_overdue", "vehicle_color", "vehicle_model", "vehicle_details", "other"]) {
+    const sent: Reply[] = [];
+    const backend: Backend = {
+      async rpc(name, args) {
+        if (name === "worker_claim_notifications") return json([{
+          notification_id: "closure", lease_token: "lease", order_id: order.id,
+          order_number: 1, phone: "+15550000999", event_type: "issue_resolved",
+          message: "Issue resolved", details: { issue_id: "no-longer-in-snapshot", kind },
+          template: "Resolvimos la incidencia", messaging_deadline: future(),
+        }]);
+        return f.backend.rpc(name, args);
+      },
+    };
+    await deliverNotifications(backend, async (_, reply) => { sent.push(reply); return "provider"; }, "https://example.test");
+    assert.equal(sent.length, 1, kind);
+    assert.equal(sent[0].text, issueResolutionText(kind, order));
+    assert.equal(sent[0].choices, undefined);
+  }
+});
+
+test("direct issue replies survive a greeting and use specific acknowledgements without an enabling click", async () => {
+  for (const [kind, response] of [
+    ["payer_request", "Alex Smith"], ["payer_mismatch", "Alex Smith"],
+    ["payment_missing", "Alex Smith; $18.00; 9:30 p. m."],
+    ["vehicle_color", "White"], ["vehicle_model", "Toyota Corolla"], ["vehicle_details", "White Toyota Corolla"],
+  ]) {
+    const f = fake();
+    await build(f);
+    await choose(f.backend, f.snapshot, "checkout");
+    await choose(f.backend, f.snapshot, "method:zelle");
+    f.snapshot.orders[0].issues = [{
+      id: "direct-issue", kind, public_message: "Specific request", notified_at: now(),
+      responded_at: null, resolved_at: null, details: {},
+    }];
+    f.snapshot.session.updated_at = new Date(Date.now() - 1000).toISOString();
+    const [prompt] = await processMessage(f.backend, input("hola"));
+    assert.equal(prompt.choices, undefined);
+    assert.doesNotMatch(prompt.text, /Responder solicitud|Ver opciones|Bienvenido/);
+    assert.equal(f.snapshot.session.context.issueId, "direct-issue");
+    f.snapshot.session.updated_at = now();
+    if (kind === "payment_missing") {
+      const [incomplete] = await processMessage(f.backend, input("Alex Smith"));
+      assert.match(incomplete.text, /importe.*hora/);
+      assert.equal(f.calls.filter((call) => call.name === "bot_respond_issue").length, 0);
+    }
+    const [ack] = await processMessage(f.backend, kind.startsWith("vehicle_")
+      ? vehicleInput(f.snapshot, { color: "other", other_color: "White", brand: "toyota", model: "Corolla" })
+      : input(response));
+    assert.equal(ack.text, issueAcknowledgement(kind));
+    assert.equal(f.calls.filter((call) => call.name === "bot_respond_issue").length, 1);
+    assert.equal(f.calls.filter((call) => call.name === "bot_declare_zelle").length, 0);
+    assert.equal(f.snapshot.session.context.issueId, undefined);
+  }
+});
+
+test("ordinary payer correction and old issue buttons use a short linked prompt without repeating the warning", async () => {
+  const f = fake();
+  await build(f);
+  await choose(f.backend, f.snapshot, "checkout");
+  await choose(f.backend, f.snapshot, "method:zelle");
+  await choose(f.backend, f.snapshot, "paid");
+  await processMessage(f.backend, input("Alex Smith"));
+  f.snapshot.orders[0].issues = [{
+    id: "payer-correction", kind: "payer_mismatch", public_message: "UNIQUE ORIGINAL WARNING",
+    responded_at: null, resolved_at: null, details: {},
+  }];
+  const [prompt] = await choose(f.backend, f.snapshot, "correct");
+  assert.match(prompt.text, /Corrige el titular/);
+  assert.doesNotMatch(prompt.text, /UNIQUE ORIGINAL WARNING|siguiente mensaje/);
+  assert.equal(f.snapshot.session.context.issueId, "payer-correction");
+  await processMessage(f.backend, input("Corrected Payer"));
+  assert.equal(f.calls.filter((call) => call.name === "bot_respond_issue").length, 1);
+  assert.equal(f.calls.filter((call) => call.name === "bot_correct_payer").length, 0);
+  const [stale] = await processMessage(f.backend, input("issue:payer-correction", true));
+  assert.match(stale.text, /ya fue respondida/);
+  assert.equal(f.calls.filter((call) => call.name === "bot_respond_issue").length, 1);
+});
+
+test("viewing an order cannot turn a data request back into a generic choose-an-option reminder", async () => {
+  const f = fake();
+  await build(f);
+  await choose(f.backend, f.snapshot, "checkout");
+  await choose(f.backend, f.snapshot, "method:zelle");
+  f.snapshot.orders[0].issues = [{
+    id: "missing-payment", kind: "payment_missing", public_message: "Original search request", notified_at: now(),
+    responded_at: null, resolved_at: null, details: {},
+  }];
+  await processMessage(f.backend, input("PEDIDOS"));
+  f.snapshot.session.updated_at = future();
+  // Open the order status rather than payment instructions, as happens during review.
+  f.snapshot.orders[0].status = "payment_review";
+  await processMessage(f.backend, input("PEDIDOS"));
+  const [reply] = await processMessage(f.backend, input("hola"));
+  assert.match(reply.text, /titular.*importe.*hora/);
+  assert.doesNotMatch(reply.text, /Elige una opción|Ver opciones/);
+  assert.equal(reply.choices, undefined);
+  await processMessage(f.backend, input("Alex Smith; $18.00; 9:30pm"));
+  assert.equal(f.calls.filter((call) => call.name === "bot_respond_issue").length, 1);
+});
+
+test("a closed data request releases the pending reply without losing the active order or unfinished bag", async () => {
+  for (const text of ["hola", "Old response", "CONTINUAR"]) {
+    const f = fake();
+    await build(f);
+    const items = structuredClone(f.snapshot.session.context.items);
+    await choose(f.backend, f.snapshot, "checkout");
+    await choose(f.backend, f.snapshot, "method:zelle");
+    f.snapshot.orders[0].status = "payment_review";
+    f.snapshot.orders[0].issues = [];
+    f.snapshot.session.state = "issue_response";
+    f.snapshot.session.context.issueId = "closed-issue";
+    f.snapshot.session.context.items = items;
+    f.snapshot.session.context.prompt = { text: "Old request" };
+    const [reply] = await processMessage(f.backend, input(text, text === "CONTINUAR"));
+    assert.match(reply.text, /Estamos verificando el pago/);
+    assert.doesNotMatch(reply.text, /Old request|Ver opciones|Bienvenido/);
+    assert.equal(f.snapshot.session.context.issueId, undefined);
+    assert.deepEqual(f.snapshot.session.context.items, items);
+    assert.equal(f.calls.filter((call) => call.name === "bot_respond_issue").length, 0);
+  }
+});
+
 test("fresh bootstrap inserts Spanish catalog and the exact runtime message defaults", () => {
   const source = readFileSync(
     new URL(
@@ -1683,6 +2058,11 @@ test("quantity one is numeric input, not a shortcut to the first navigation butt
   await choose(f.backend, f.snapshot, "edit");
   await choose(f.backend, f.snapshot, "item:0");
   await choose(f.backend, f.snapshot, "quantity");
+  assert.match(f.snapshot.session.context.prompt!.text, /Escribe solo el número de combos/);
+  assert.match(f.snapshot.session.context.prompt!.text, /Ejemplo: 2/);
+  const [reminder] = await processMessage(f.backend, input("hola"));
+  assert.match(reminder.text, /Escribe solo el número de combos/);
+  assert.match(reminder.text, /Ejemplo: 2/);
   assert.equal(f.snapshot.session.context.prompt?.choices, undefined);
   await processMessage(f.backend, input("1"));
   assert.equal(f.snapshot.session.state, "review");
@@ -1808,14 +2188,14 @@ test("payment and payer prompts also lead with an action and keep the order refe
       "*Realiza tu pago con Zelle*",
     ),
   );
-  assert.ok(f.snapshot.session.context.prompt!.text.endsWith("_Pedido #1_"));
+  assert.ok(f.snapshot.session.context.prompt!.text.endsWith("_Pedido #00001_"));
   await choose(f.backend, f.snapshot, "paid");
   assert.ok(
     f.snapshot.session.context.prompt!.text.startsWith(
       "*Indica el titular de la transferencia* 👤\n\n",
     ),
   );
-  assert.ok(f.snapshot.session.context.prompt!.text.endsWith("_Pedido #1_"));
+  assert.ok(f.snapshot.session.context.prompt!.text.endsWith("_Pedido #00001_"));
 });
 
 test("selection bodies display adjusted option prices rather than standalone catalog prices", async () => {
@@ -1838,6 +2218,12 @@ test("selection bodies display adjusted option prices rather than standalone cat
   assert.match(
     f.snapshot.session.context.prompt!.text,
     /Maltín Polar — \$7\.20/,
+  );
+  assert.equal(
+    f.snapshot.session.context.prompt!.choices!.find(
+      (c) => c.value === "product:drink",
+    )?.description,
+    "$7.20",
   );
   assert.equal(
     f.catalog.products.find((p) => p.id === "cheese")?.unit_total_cents,
@@ -1928,11 +2314,12 @@ test("Zelle instructions focus on paying rather than repeating the receipt", asy
   assert.ok(reply.choices?.every((c) => c.value !== "info"));
 });
 
-test("unknown help text nudges the current step instead of claiming a staffed handoff", async () => {
+test("unknown help text at welcome offers navigation instead of demanding a choice or claiming a handoff", async () => {
   const f = fake();
   await processMessage(f.backend, input("hola"));
   const [reply] = await processMessage(f.backend, input("AYUDA"));
-  assert.match(reply.text, /Ver opciones/);
+  assert.match(reply.text, /Bienvenido/);
+  assert.doesNotMatch(reply.text, /Ver opciones/);
   assert.doesNotMatch(reply.text, /equipo|solicitud|respuesta puede/);
   assert.equal(f.snapshot.session.human_requested, false);
 });
@@ -1991,7 +2378,25 @@ test("missing prices and non-repeatable selections are not falsely described as 
   assert.ok(exhausted.choices?.some((c) => c.value === "back"));
 });
 
-test("the drink list sends its poster first and keeps instruction, prices and all choices together", async () => {
+test("selection descriptions preserve zero, unknown prices and long product names", async () => {
+  for (const [price, expected] of [
+    [0, "$0.00"],
+    [null, "Precio por confirmar"],
+  ] as const) {
+    const f = fake();
+    const name = "Churro de bocadillo con queso";
+    f.catalog.products[0].name = name;
+    f.catalog.combos[0].groups[0].options[0].unit_total_cents = price;
+    await processMessage(f.backend, input("PEDIDO"));
+    const [reply] = await choose(f.backend, f.snapshot, "combo:combo");
+    assert.equal(
+      reply.choices!.find((c) => c.value === "product:cheese")?.description,
+      `${expected} · ${name}`,
+    );
+  }
+});
+
+test("the drink list sends its captionless poster first and shows prices inside every product row", async () => {
   const f = fake();
   for (const [id, name] of [
     ["sprite", "Sprite"],
@@ -2053,8 +2458,9 @@ test("the drink list sends its poster first and keeps instruction, prices and al
     list.action.sections[0].rows.map((row) => row.id),
     reply.choices!.map((c) => c.id),
   );
-  assert.ok(
-    list.action.sections[0].rows.every((row) => row.description === undefined),
+  assert.deepEqual(
+    list.action.sections[0].rows.map((row) => row.description),
+    ["$8.00", "$1.00", "$1.00", "$1.00", undefined],
   );
   assert.deepEqual(await processMessage(f.backend, inbound), []);
   await choose(f.backend, f.snapshot, "product:sprite");
@@ -2065,6 +2471,321 @@ test("the drink list sends its poster first and keeps instruction, prices and al
   );
   assert.match(f.snapshot.session.context.prompt!.text, /salsa/);
   assert.equal(f.snapshot.session.context.prompt!.introImage, undefined);
+});
+
+function posterDeliveryFixture() {
+  const f = fake();
+  const reply: Reply = {
+    text: "*Elige tu bebida* 🥤\n\n• Maltín Polar — $4.00\n• Coca-Cola — $1.00\n• Sprite — $1.00\n• Fanta naranja — $1.00\n\n_Tu selección hasta ahora:_\n_2 × Churro de bocadillo con queso_",
+    introImage: posters.drinks,
+    choices: ["Maltín Polar", "Coca-Cola", "Sprite", "Fanta naranja", "Atrás"].map((title, i) => ({
+      id: `drink:${i}`, title, value: `product:${i}`,
+    })),
+  };
+  f.snapshot.session.state = "selection";
+  f.snapshot.session.context.prompt = structuredClone(reply);
+  return { ...f, reply };
+}
+
+test("WhatsApp options wait for the poster's delivered or read webhook, not API acceptance", async () => {
+  const originalFetch = globalThis.fetch;
+  const keys = ["WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_API_VERSION",
+    "WHATSAPP_APP_SECRET", "NEXT_PUBLIC_APP_URL", "NEXT_PUBLIC_SUPABASE_URL",
+    "SUPABASE_SECRET_KEY", "WHATSAPP_NOTIFICATIONS_ENABLED"] as const;
+  const previous = keys.map((key) => process.env[key]);
+  try {
+    Object.assign(process.env, {
+      WHATSAPP_ACCESS_TOKEN: "test", WHATSAPP_PHONE_NUMBER_ID: "123",
+      WHATSAPP_API_VERSION: "v27.0", WHATSAPP_APP_SECRET: "test-secret",
+      NEXT_PUBLIC_APP_URL: "https://example.test", NEXT_PUBLIC_SUPABASE_URL: "https://backend.test",
+      SUPABASE_SECRET_KEY: "test", WHATSAPP_NOTIFICATIONS_ENABLED: "false",
+    });
+    for (const status of ["delivered", "read"]) {
+      const f = posterDeliveryFixture();
+      const payloads: Record<string, unknown>[] = [];
+      globalThis.fetch = async (url, options) => {
+        const params = JSON.parse(String(options?.body));
+        if (String(url).startsWith("https://graph.facebook.com/")) {
+          payloads.push(params);
+          return Response.json({ messages: [{ id: `provider-${payloads.length}` }] });
+        }
+        assert.ok(String(url).startsWith("https://backend.test/rest/v1/rpc/"));
+        const name = String(url).split("/").at(-1) as keyof Functions;
+        return Response.json(await f.backend.rpc(name, params));
+      };
+      await sendConversationReply(createCloudSender(), "+15550000999", f.reply, Date.now() + 10000);
+      assert.deepEqual(payloads.map((p) => p.type), ["image"]);
+      assert.deepEqual(payloads[0].image, { link: "https://example.test/poster-drink-selection.png" });
+      const callback = String(payloads[0].biz_opaque_callback_data);
+      assert.match(callback, /^selection-poster:[a-f0-9]{64}$/);
+      // Mimic JSONB reordering object properties before a different instance reads them.
+      f.snapshot.session.context.prompt!.choices = f.reply.choices!.map((c) => ({
+        value: c.value, title: c.title, id: c.id,
+      }));
+      const receipt = async (state: string, data = callback) => {
+        const body = JSON.stringify({ object: "whatsapp_business_account", entry: [{ changes: [{
+          field: "messages", value: { metadata: { phone_number_id: "123" }, statuses: [{
+            id: "provider-1", recipient_id: "15550000999", status: state, biz_opaque_callback_data: data,
+          }] },
+        }] }] });
+        return POST(new Request("http://localhost/api/whatsapp/webhook", {
+          method: "POST", body,
+          headers: { "x-hub-signature-256": `sha256=${createHmac("sha256", "test-secret").update(body).digest("hex")}` },
+        }));
+      };
+      assert.equal((await receipt("sent")).status, 200);
+      assert.equal(payloads.length, 1, "Accepted/sent is not delivered");
+      assert.equal((await receipt("failed")).status, 200);
+      assert.equal(payloads.length, 1);
+      f.snapshot.session.context.pending = { input: input("test"), token: "test", until: Date.now() + 10000 };
+      assert.equal((await receipt(status)).status, 503);
+      assert.equal(payloads.length, 1, "Delivery callbacks must not overwrite an inbound turn");
+      delete f.snapshot.session.context.pending;
+      assert.equal((await receipt(status)).status, 200);
+      assert.deepEqual(payloads.map((p) => p.type), ["image", "interactive"]);
+      const list = payloads[1].interactive as { type: string; body: { text: string } };
+      assert.equal(list.type, "list");
+      assert.equal(list.body.text, f.reply.text);
+      assert.equal(f.snapshot.session.context.prompt!.introImage, undefined);
+      assert.equal((await receipt("delivered")).status, 200);
+      assert.equal((await receipt("read")).status, 200);
+      assert.equal(payloads.length, 2, "Duplicate and out-of-order callbacks cannot repeat the options");
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    keys.forEach((key, i) => {
+      if (previous[i] === undefined) delete process.env[key];
+      else process.env[key] = previous[i];
+    });
+  }
+});
+
+test("conversation delivery leaves surveys and combined image headers unchanged", async () => {
+  for (const reply of [
+    feedbackPrompt("order", 24, "experience"),
+    { text: "Menu", image: posters.menu },
+  ]) {
+    let sends = 0;
+    await sendConversationReply(async (_phone, actual, _deadline, callback) => {
+      sends++;
+      assert.deepEqual(actual, reply);
+      assert.equal(callback, undefined);
+      return "provider-id";
+    }, "+15550000999", reply, Date.now() + 10000);
+    assert.equal(sends, 1);
+  }
+});
+
+test("poster receipts ignore unrelated business numbers, malformed callbacks and non-delivery statuses", () => {
+  const body = (phoneId: string, status: string, callback: string) => ({
+    object: "whatsapp_business_account", entry: [{ changes: [{ field: "messages", value: {
+      metadata: { phone_number_id: phoneId }, statuses: [{
+        status, recipient_id: "15550000999", biz_opaque_callback_data: callback,
+      }],
+    } }] }],
+  });
+  const callback = `selection-poster:${"a".repeat(64)}`;
+  for (const [phone, status, data] of [
+    ["different", "delivered", callback], ["123", "sent", callback],
+    ["123", "failed", callback], ["123", "delivered", "unrelated"],
+  ]) assert.deepEqual(posterReceipts(body(phone, status, data), "123"), []);
+  assert.deepEqual(posterReceipts(body("123", "read", callback), "123"), [{
+    phone: "+15550000999", callbackData: callback,
+  }]);
+});
+
+test("poster continuation respects stale prompts, leases, expiration and concurrent receipt claims", async () => {
+  for (const scenario of ["stale", "blocked", "expired", "window", "lease", "concurrent", "failure"]) {
+    const f = posterDeliveryFixture();
+    let callbackData = "";
+    await sendConversationReply(async (_phone, _reply, _deadline, callback) => {
+      callbackData = callback!;
+      return "poster-id";
+    }, "+15550000999", f.reply, Date.now() + 10000);
+    const receipt = { phone: "+15550000999", callbackData };
+    let sends = 0;
+    const send = async () => {
+      sends++;
+      if (scenario === "failure") throw new DeliveryError(false, "Test ambiguous outcome");
+      return "selector-id";
+    };
+    if (scenario === "stale") f.snapshot.session.context.prompt!.text = "New prompt";
+    if (scenario === "blocked") f.snapshot.customer.blocked = true;
+    if (scenario === "expired") f.snapshot.session.expires_at = "2000-01-01T00:00:00Z";
+    if (scenario === "window") f.snapshot.customer.last_inbound_at = "2000-01-01T00:00:00Z";
+    if (scenario === "lease") {
+      f.snapshot.session.context.pending = { input: input("test"), token: "test", until: Date.now() + 10000 };
+      await assert.rejects(deliverAfterPoster(f.backend, send, receipt), TurnBusy);
+      assert.equal(sends, 0);
+      continue;
+    }
+    if (scenario === "concurrent") {
+      await Promise.allSettled([
+        deliverAfterPoster(f.backend, send, receipt), deliverAfterPoster(f.backend, send, receipt),
+      ]);
+    } else await deliverAfterPoster(f.backend, send, receipt);
+    assert.equal(sends, ["concurrent", "failure"].includes(scenario) ? 1 : 0);
+    await deliverAfterPoster(f.backend, send, receipt);
+    assert.equal(sends, ["concurrent", "failure"].includes(scenario) ? 1 : 0);
+  }
+});
+
+test("payment review keeps relevant actions and stays on the order without demanding a response", async () => {
+  const f = fake();
+  await build(f);
+  await choose(f.backend, f.snapshot, "checkout");
+  await choose(f.backend, f.snapshot, "method:zelle");
+  await choose(f.backend, f.snapshot, "paid");
+  await processMessage(f.backend, input("Test Payer"));
+  const [status] = await choose(f.backend, f.snapshot, "orders");
+  assert.deepEqual(status.choices?.map((c) => c.value), ["correct"]);
+  for (const text of ["hola", "gracias", "otra cosa"]) {
+    const [reply] = await processMessage(f.backend, input(text));
+    assert.match(reply.text, /Pedido #00001/);
+    assert.match(reply.text, /Estamos verificando el pago/);
+    assert.match(reply.text, /NO vuelvas a transferir/);
+    assert.doesNotMatch(reply.text, /Bienvenido|Ver opciones|Elige una opción para continuar/);
+    assert.deepEqual(reply.choices?.map((c) => c.value), ["correct"]);
+    assert.equal(f.snapshot.session.state, "order");
+    assert.equal(f.snapshot.session.context.orderId, "order");
+    assert.equal(f.snapshot.session.context.declarationId, "declaration");
+  }
+  await choose(f.backend, f.snapshot, "correct");
+  assert.equal(f.snapshot.session.state, "correct_payer");
+  await processMessage(f.backend, input("Corrected Payer"));
+  assert.equal(f.calls.filter((c) => c.name === "bot_correct_payer").length, 1);
+  assert.equal(f.calls.filter((c) => c.name === "bot_declare_zelle").length, 1);
+  assert.equal(f.calls.filter((c) => c.name === "bot_create_order").length, 1);
+});
+
+test("payment review without a correction action waits without inventing a required choice", async () => {
+  const f = fake();
+  await build(f);
+  await choose(f.backend, f.snapshot, "checkout");
+  await choose(f.backend, f.snapshot, "method:zelle");
+  f.snapshot.orders[0].status = "payment_review";
+  const [status] = await processMessage(f.backend, input("PEDIDOS"));
+  assert.equal(status.choices, undefined);
+  const [reply] = await processMessage(f.backend, input("hola"));
+  assert.match(reply.text, /Estamos verificando el pago/);
+  assert.equal(reply.choices, undefined);
+  assert.equal(f.snapshot.session.context.orderId, "order");
+});
+
+test("waiting on an order allows explicit navigation and refreshes status until completion", async () => {
+  const f = fake();
+  await build(f);
+  await choose(f.backend, f.snapshot, "checkout");
+  await choose(f.backend, f.snapshot, "method:zelle");
+  await choose(f.backend, f.snapshot, "paid");
+  await processMessage(f.backend, input("Test Payer"));
+  const [home] = await processMessage(f.backend, input("INICIO"));
+  assert.match(home.text, /Bienvenido/);
+  assert.equal(f.snapshot.orders[0].status, "payment_review");
+  await choose(f.backend, f.snapshot, "orders");
+  const order = f.snapshot.orders[0];
+  order.status = "confirmed";
+  order.payment_status = "paid";
+  order.kitchen_status = "preparing";
+  const [progress] = await processMessage(f.backend, input("hola"));
+  assert.match(progress.text, /Preparando/);
+  assert.doesNotMatch(progress.text, /Estamos verificando|Bienvenido|Ver opciones/);
+  assert.equal(progress.choices, undefined);
+  order.status = "completed";
+  order.kitchen_status = "delivered";
+  const [finished] = await processMessage(f.backend, input("hola"));
+  assert.match(finished.text, /Bienvenido/);
+  assert.equal(f.snapshot.session.context.orderId, undefined);
+});
+
+test("external tracking and rating links never require opening or completing them to greet again", async () => {
+  for (const event of ["confirmed", "feedback_requested"] as const) {
+    for (const rated of event === "feedback_requested" ? [false, true] : [false]) {
+      const f = fake();
+      await build(f);
+      await choose(f.backend, f.snapshot, "checkout");
+      await choose(f.backend, f.snapshot, "method:cash");
+      await choose(f.backend, f.snapshot, "cash_confirm");
+      const order = f.snapshot.orders[0];
+      if (event === "feedback_requested") {
+        order.status = "completed";
+        order.kitchen_status = "delivered";
+      }
+      const prompt = structuredClone(f.snapshot.session.context.prompt);
+      const sent: Reply[] = [];
+      const backend: Backend = {
+        async rpc(name, args) {
+          if (name === "worker_claim_notifications")
+            return [{
+              notification_id: "optional-link", lease_token: "lease",
+              order_id: order.id, order_number: order.order_number,
+              phone: "+15550000999", event_type: event, message: "",
+              template: null, messaging_deadline: future(),
+            }];
+          return f.backend.rpc(name, args);
+        },
+      };
+      await deliverNotifications(backend, async (_, reply) => {
+        sent.push(reply);
+        return "provider-link";
+      }, "https://churru.example.test");
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].urlButton?.title,
+        event === "feedback_requested" ? "Calificar mi pedido" : "Ver mi pedido");
+      assert.deepEqual(f.snapshot.session.context.prompt, prompt);
+      if (rated) order.feedback = { experience: 5, taste: 5 };
+      for (const text of ["hola", "gracias"]) {
+        const [reply] = await processMessage(f.backend, input(text));
+        assert.match(reply.text, event === "confirmed"
+          ? /Pedido #00001/
+          : /Bienvenido|bueno tenerte de vuelta/);
+        assert.doesNotMatch(reply.text, /Elige una opción para continuar|Ver opciones/);
+        assert.equal(f.snapshot.session.state, event === "confirmed" ? "order" : "welcome");
+        assert.ok(reply.choices?.every((c) => c.value !== "home") ?? true);
+      }
+      if (event === "confirmed") {
+        const [reply] = await processMessage(f.backend, input("PEDIDOS"));
+        assert.match(reply.text, /Pedido #00001/);
+      }
+    }
+  }
+});
+
+test("terminal order prompts are cleared before greetings and old recovery actions", async () => {
+  for (const status of ["completed", "cancelled", "rejected", "expired"]) {
+    for (const text of ["hola", "otra cosa", "CONTINUAR"]) {
+      const f = fake();
+      await build(f);
+      await choose(f.backend, f.snapshot, "checkout");
+      await choose(f.backend, f.snapshot, "method:cash");
+      f.snapshot.orders[0].status = status;
+      const [reply] = await processMessage(f.backend, input(text, text === "CONTINUAR"));
+      assert.match(reply.text, /Bienvenido/);
+      assert.doesNotMatch(reply.text, /Ver opciones|Confirma tu pedido|Pedido #00001/);
+      assert.equal(f.snapshot.session.context.orderId, undefined);
+      assert.equal(f.calls.filter((c) => c.name === "bot_confirm_cash").length, 0);
+    }
+  }
+});
+
+test("a single required confirmation still waits while an optional saved URL does not", async () => {
+  const f = fake();
+  f.catalog.payment_methods = ["cash"];
+  await build(f);
+  await choose(f.backend, f.snapshot, "checkout");
+  await choose(f.backend, f.snapshot, "method:cash");
+  assert.equal(f.snapshot.session.context.prompt!.choices!.length, 1);
+  const [notice] = await processMessage(f.backend, input("hola"));
+  assert.match(notice.text, /Elige una opción para continuar/);
+  await choose(f.backend, f.snapshot, "cash_confirm");
+  f.snapshot.session.context.prompt = {
+    text: "Sigue tu pedido",
+    urlButton: { title: "Ver mi pedido", url: "https://churru.example.test/track/test" },
+  };
+  const [reply] = await processMessage(f.backend, input("hola"));
+  assert.match(reply.text, /Pedido #00001/);
+  assert.equal(f.snapshot.session.context.orderId, "order");
+  assert.doesNotMatch(reply.text, /Ver opciones/);
 });
 
 test("multiple active orders remain accessible without exposing finished orders", async () => {
@@ -2087,7 +2808,7 @@ test("multiple active orders remain accessible without exposing finished orders"
     reply.choices
       ?.filter((c) => c.value.startsWith("order:"))
       .map((c) => c.title),
-    ["Pedido #1", "Pedido #2"],
+    ["Pedido #00001", "Pedido #00002"],
   );
   await choose(f.backend, f.snapshot, "order:second");
   assert.equal(f.snapshot.session.context.orderId, "second");
@@ -2103,8 +2824,8 @@ test("saved history selectors and terminal order prompts cannot reopen past rece
   await choose(f.backend, f.snapshot, "method:cash");
   f.snapshot.orders[0].status = "completed";
   const oldPrompt: Reply = {
-    text: "Tus pedidos recientes: Pedido #1",
-    choices: [{ id: "past-choice", value: "order:order", title: "Pedido #1" }],
+    text: "Tus pedidos recientes: Pedido #00001",
+    choices: [{ id: "past-choice", value: "order:order", title: "Pedido #00001" }],
   };
   f.snapshot.session.state = "orders";
   f.snapshot.session.context.prompt = oldPrompt;
@@ -2117,7 +2838,7 @@ test("saved history selectors and terminal order prompts cannot reopen past rece
   assert.doesNotMatch(reply.text, /#1|recientes/);
   f.snapshot.session.state = "order";
   f.snapshot.session.context.orderId = "order";
-  f.snapshot.session.context.prompt = { text: "Pedido #1 · Entregado" };
+  f.snapshot.session.context.prompt = { text: "Pedido #00001 · Entregado" };
   [reply] = await processMessage(f.backend, input("CONTINUAR"));
   assert.doesNotMatch(reply.text, /#1|Entregado/);
   await choose(f.backend, f.snapshot, "repeat");
@@ -2174,23 +2895,21 @@ test("a cleared chat recovers the welcome through visible native buttons without
   const f = fake();
   const [original] = await processMessage(f.backend, input("hola"));
   // Local WhatsApp history is gone; only the bot's durable session survives.
-  const [notice] = await processMessage(f.backend, input("hola"));
-  assert.deepEqual(notice.choices?.map((c) => c.title), ["Ver opciones", "Inicio"]);
-  assert.deepEqual(f.snapshot.session.context.prompt, original);
-  assert.equal(notice.image, undefined);
-  const payloads = messagePayloads("+15550000999", notice);
+  const [recovered] = await processMessage(f.backend, input("hola"));
+  assert.deepEqual(recovered.choices?.map((c) => c.title), original.choices?.map((c) => c.title));
+  assert.equal(recovered.text, original.text);
+  assert.doesNotMatch(recovered.text, /Ver opciones/);
+  const payloads = messagePayloads("+15550000999", recovered, "https://churru.example.test");
   assert.equal(payloads.length, 1);
   const payload = payloads[0] as {
     interactive: { type: string; action: { buttons: { reply: { id: string } }[] } };
   };
   assert.equal(payload.interactive.type, "button");
-  assert.equal(payload.interactive.action.buttons.length, 2);
-  const [recovered] = await processMessage(
+  assert.equal(payload.interactive.action.buttons.length, 3);
+  await processMessage(
     f.backend,
     input(payload.interactive.action.buttons[0].reply.id, true),
   );
-  assert.deepEqual(recovered, original);
-  await choose(f.backend, f.snapshot, "new");
   assert.equal(f.snapshot.session.state, "combo");
 });
 
@@ -2249,7 +2968,7 @@ test("text-entry nudges also offer visible recovery without interpreting buttons
 
 test("recovery navigation obeys session expiry and customer blocking", async () => {
   const f = fake();
-  await processMessage(f.backend, input("hola"));
+  await processMessage(f.backend, input("PEDIDO"));
   const [notice] = await processMessage(f.backend, input("hola"));
   f.snapshot.session.expires_at = new Date(Date.now() - 1000).toISOString();
   const [restarted] = await processMessage(f.backend, input(notice.choices![0].id, true));
@@ -2262,19 +2981,19 @@ test("recovery navigation obeys session expiry and customer blocking", async () 
   assert.deepEqual(await processMessage(f.backend, input(notice.choices![1].id, true)), []);
 });
 
-test("repeated greetings and off-topic text preserve the original welcome choices without repeating it", async () => {
-  const f = fake();
-  await processMessage(f.backend, input("hola"));
-  const prompt = structuredClone(f.snapshot.session.context.prompt);
-  for (const text of ["hola", "¿Qué tal?", "hola!"]) {
-    const [reply] = await processMessage(f.backend, input(text));
-    assert.match(reply.text, /Ver opciones/);
-    assert.doesNotMatch(reply.text, /Bienvenido|Estamos abiertos/);
-    assert.equal(reply.image, undefined);
-    assert.deepEqual(f.snapshot.session.context.prompt, prompt);
+test("optional navigation never demands a response to old choices", async () => {
+  for (const command of ["hola", "MENU", "INFO", "PEDIDOS"]) {
+    const f = fake();
+    await processMessage(f.backend, input(command));
+    for (const text of ["hola", "¿Qué tal?", "hola!"]) {
+      const [reply] = await processMessage(f.backend, input(text));
+      assert.match(reply.text, /Bienvenido/);
+      assert.doesNotMatch(reply.text, /Ver opciones|Elige una opción para continuar/);
+      assert.ok(reply.choices?.some((c) => c.value === "new"));
+    }
+    await choose(f.backend, f.snapshot, "new");
+    assert.equal(f.snapshot.session.state, "combo");
   }
-  await choose(f.backend, f.snapshot, "new");
-  assert.equal(f.snapshot.session.state, "combo");
 });
 
 test("greeting during first or second churro selection cannot restart or discard the draft", async () => {

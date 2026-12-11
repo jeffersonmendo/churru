@@ -1,4 +1,6 @@
 import { operationSpec, type FieldSpec, type Operation } from "./operations";
+import { reportableIssueKinds } from "./service";
+import { record } from "./format";
 const compositeKinds = new Set([
   "groups",
   "consumables",
@@ -6,6 +8,30 @@ const compositeKinds = new Set([
   "hours",
   "exceptions",
 ]);
+
+/** Pair compact fields; never leave an unpaired control at half width. */
+export function fieldRows(fields: FieldSpec[]): FieldSpec[][] {
+  const result: FieldSpec[][] = [];
+  let pending: FieldSpec | undefined;
+  for (const field of fields) {
+    const full =
+      compositeKinds.has(field.kind ?? "") ||
+      ["textarea", "reason", "boolean", "url", "tags", "image"].includes(
+        field.kind ?? "",
+      ) ||
+      field.key === "price_adjustment_bps";
+    if (full) {
+      if (pending) result.push([pending]);
+      pending = undefined;
+      result.push([field]);
+    } else if (pending) {
+      result.push([pending, field]);
+      pending = undefined;
+    } else pending = field;
+  }
+  if (pending) result.push([pending]);
+  return result;
+}
 export function visibleFields(
   operation: Operation,
   values: Record<string, unknown>,
@@ -30,13 +56,25 @@ export function visibleFields(
         operation !== "advance" || field.key !== "p_target" || !values.p_target,
     )
     .map((field) =>
+      operation === "issue" && field.key === "p_kind"
+        ? {
+            ...field,
+            options: field.options?.filter((option) =>
+              reportableIssueKinds(record(values.issue_order)).includes(
+                option.value,
+              ),
+            ),
+          }
+        : field,
+    )
+    .map((field) =>
       operation === "issue" &&
       ["p_public_message", "p_received_cents"].includes(field.key)
         ? { ...field, required: true }
         : field,
     );
 }
-export function usesSheet(
+export function usesLongForm(
   operation: Operation,
   values: Record<string, unknown> = {},
 ) {

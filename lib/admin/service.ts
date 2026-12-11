@@ -1,4 +1,96 @@
 import { number, record, rows, text, type Row } from "./format";
+import { isTextIssue } from "../../bot/issues";
+import { isOperationalIssue } from "../order-issues";
+
+/** Match the backend's stage restrictions; this only controls presentation. */
+export function reportableIssueKinds(order: Row) {
+  const kinds = ["other"];
+  if (
+    order.payment_method === "zelle" &&
+    ["awaiting_payment", "payment_review", "expired"].includes(
+      text(order.status),
+    )
+  ) {
+    kinds.unshift(
+      "payment_missing",
+      "underpayment",
+      "overpayment",
+      "possible_duplicate",
+      "late_payment",
+      "review_overdue",
+    );
+    if (pendingDeclarations(order).length)
+      kinds.unshift("payer_request", "payer_mismatch");
+  }
+  if (order.status === "confirmed") {
+    if (["queued", "preparing"].includes(text(order.kitchen_status)))
+      kinds.unshift("order_delay", "preparation_issue");
+    if (order.kitchen_status === "packing")
+      kinds.unshift("order_delay", "packing_issue");
+    if (order.kitchen_status === "ready")
+      kinds.unshift(
+        "vehicle_color",
+        "vehicle_model",
+        "vehicle_details",
+        "order_delay",
+        "pickup_issue",
+      );
+  }
+  return kinds;
+}
+
+/** Hide consumables here, never from stock accounting or historical components. */
+export function orderCardComponents(order: Row) {
+  const rank = (component: Row) => {
+    const category = text(component.category ?? component.category_slug);
+    return ["churros", "drinks", "sauces"].indexOf(category);
+  };
+  return rows(order.components)
+    .filter(
+      (component) =>
+        (component.category ?? component.category_slug) !== "packaging",
+    )
+    .sort((a, b) => (rank(a) < 0 ? 3 : rank(a)) - (rank(b) < 0 ? 3 : rank(b)));
+}
+
+/** One derived focus and one operational action, not a second workflow state. */
+export function serviceIssueFocus(order: Row) {
+  const beforeAcceptance = [
+    "awaiting_payment",
+    "payment_review",
+    "expired",
+  ].includes(text(order.status));
+  const atPickup =
+    order.status === "confirmed" && order.kitchen_status === "ready";
+  const candidates = rows(order.issues)
+    .filter((issue) => !issue.resolved_at)
+    .flatMap((issue) => {
+      const kind = text(issue.kind);
+      const vehicle = kind.startsWith("vehicle_");
+      if (
+        kind !== "other" &&
+        !(isOperationalIssue(kind)
+          ? order.status === "confirmed"
+          : vehicle
+            ? atPickup
+            : beforeAcceptance)
+      )
+        return [];
+      const waiting =
+        (isTextIssue(kind) && !issue.responded_at) ||
+        (kind === "underpayment" &&
+          !issue.responded_at &&
+          !pendingDeclarations(order).length);
+      const mode = waiting
+        ? ("wait" as const)
+        : vehicle || isOperationalIssue(kind) || kind === "other"
+          ? ("resolve" as const)
+          : ("workflow" as const);
+      return [{ issue, mode }];
+    });
+  const rank = { wait: 0, resolve: 1, workflow: 2 };
+  return candidates.sort((a, b) => rank[a.mode] - rank[b.mode])[0];
+}
 
 export const serviceLanes = [
   {
@@ -33,6 +125,27 @@ export const serviceLanes = [
   },
 ] as const;
 export type ServiceLane = (typeof serviceLanes)[number]["key"];
+
+export function orderCardPresentation(order: Row) {
+  const lane = serviceLane(order);
+  const clock =
+    lane === "ready"
+      ? order.ready_at
+      : lane === "packing"
+        ? order.packing_at
+        : lane === "preparing"
+          ? order.preparation_started_at
+          : lane === "queued"
+            ? order.accepted_at
+            : order.created_at;
+  return {
+    lane,
+    products: lane === "preparing" || lane === "packing",
+    payment: lane === "confirmation" || lane === "ready",
+    customer: lane !== null,
+    clock: text(clock, ""),
+  };
+}
 
 export function serviceLane(order: Row): ServiceLane | null {
   if (["awaiting_payment", "payment_review"].includes(text(order.status)))

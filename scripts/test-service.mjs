@@ -123,7 +123,47 @@ async function order(owner, method = "cash", phone, customerName) {
       randomUUID().replaceAll("-", "") + randomUUID().replaceAll("-", ""),
   });
 }
+const panel = (target = page) =>
+  target.locator('[data-slot="drawer-popup"][data-open]');
+async function closePanel(target = page) {
+  if (await panel(target).count()) {
+    await panel(target)
+      .getByRole("button", { name: "Close", exact: true })
+      .click();
+    await expect(panel(target)).toHaveCount(0);
+  }
+}
+const selectedCards = new WeakMap();
+async function openCard(locator, target = page) {
+  selectedCards.set(target, locator);
+  await closePanel(target);
+  await locator.getByRole("button").click();
+  await expect(panel(target).locator("[data-order-drawer]")).toBeVisible();
+}
+async function confirmNext(label, target = page) {
+  await panel(target).getByRole("button", { name: label, exact: true }).click();
+  await panel(target)
+    .getByRole("button", { name: `Confirm: ${label}`, exact: true })
+    .click();
+  await expect(panel(target)).toHaveCount(0);
+  if (label !== "Mark delivered")
+    await openCard(selectedCards.get(target), target);
+}
+async function savePanelForm() {
+  await panel()
+    .getByRole("button", { name: "Save changes", exact: true })
+    .click();
+  await panel()
+    .getByRole("button", { name: /^Confirm:/ })
+    .click();
+  await expect(panel()).toHaveCount(0);
+  await openCard(selectedCards.get(page));
+}
 async function savePayment(page) {
+  if (await panel(page).count()) {
+    await savePanelForm();
+    return;
+  }
   const dialog = page.getByRole("dialog", {
     name: "Verify received payment",
     exact: true,
@@ -183,32 +223,31 @@ try {
   );
   await login(page, owner.email);
   await expect(page).toHaveURL(/\/admin\/service$/);
-  await expect(page.locator('[data-live-state="live"]')).toBeVisible({
+  await expect(
+    page.locator('[data-service-summary] > [data-slot="card"]'),
+  ).toHaveCount(4, {
     timeout: 15000,
   });
   const cash = await order(owner);
   const cashCard = page.locator(`[data-order-id="${cash.order_id}"]`);
   await expect(cashCard).toBeVisible({ timeout: 8000 });
-  await cashCard
-    .getByRole("button", { name: "Accept cash order", exact: true })
-    .click();
+  await openCard(cashCard);
   for (const label of [
+    "Accept cash order",
     "Start preparing",
     "Start packing",
     "Ready for pickup",
-  ]) {
-    await cashCard.getByRole("button", { name: label, exact: true }).click();
-  }
+  ])
+    await confirmNext(label);
   await expect(
-    cashCard.getByRole("button", { name: "Mark delivered", exact: true }),
+    panel().getByRole("button", { name: "Mark delivered", exact: true }),
   ).toHaveCount(0);
-  await cashCard
+  await panel()
     .getByRole("button", { name: "Collect cash", exact: true })
     .click();
   await savePayment(page);
-  await cashCard
-    .getByRole("button", { name: "Mark delivered", exact: true })
-    .click();
+  await confirmNext("Mark delivered");
+  await closePanel();
   await expect(cashCard).toHaveCount(0, { timeout: 8000 });
   await expect(page).toHaveURL(/\/admin\/service$/);
   console.log(
@@ -216,13 +255,11 @@ try {
   );
   const zelle = await order(owner, "zelle", undefined, "Service Customer");
   const zelleCard = page.locator(`[data-order-id="${zelle.order_id}"]`);
-  await zelleCard
+  await openCard(zelleCard);
+  await panel()
     .getByRole("button", { name: "Record reported transfer", exact: true })
     .click();
-  const declarationDialog = page.getByRole("dialog", {
-    name: "Record customer transfer declaration",
-    exact: true,
-  });
+  const declarationDialog = panel();
   await expect(declarationDialog.getByLabel(/^Transfer sender/)).toHaveValue(
     "Service Customer",
   );
@@ -236,41 +273,36 @@ try {
   await declarationDialog
     .getByLabel(/^Transfer sender/)
     .fill("Service bank payer");
-  await declarationDialog
-    .getByRole("button", { name: "Save changes", exact: true })
-    .click();
-  await expect(declarationDialog).toBeHidden();
+  await savePanelForm();
   await expect(
-    zelleCard.getByRole("button", { name: "Verify funds", exact: true }),
+    panel().getByRole("button", { name: "Verify funds", exact: true }),
   ).toBeVisible({ timeout: 8000 });
   await expect(
-    zelleCard.getByRole("button", { name: "Start preparing", exact: true }),
+    panel().getByRole("button", { name: "Start preparing", exact: true }),
   ).toHaveCount(0);
-  await zelleCard
+  await panel()
     .getByRole("button", { name: "Verify funds", exact: true })
     .click();
-  const payer = page
-    .getByRole("dialog", { name: "Verify received payment", exact: true })
-    .getByLabel(/^Verified payer name/);
+  const payer = panel().getByLabel(/^Verified payer name/);
   await expect(payer).toHaveValue("Service bank payer");
   await payer.fill("Preserved while another order arrives");
   const concurrent = await order(owner);
   await page.waitForTimeout(600);
   await expect(payer).toHaveValue("Preserved while another order arrives");
-  await page
-    .getByRole("dialog", { name: "Verify received payment", exact: true })
-    .getByRole("button", { name: "Cancel", exact: true })
-    .click();
+  await panel().getByRole("button", { name: "Cancel", exact: true }).click();
+  await closePanel();
   await expect(
     page.locator(`[data-order-id="${concurrent.order_id}"]`),
   ).toBeVisible({ timeout: 8000 });
-  await zelleCard
+  await openCard(zelleCard);
+  await panel()
     .getByRole("button", { name: "Verify funds", exact: true })
     .click();
   await savePayment(page);
   await expect(
-    zelleCard.getByRole("button", { name: "Start preparing", exact: true }),
+    panel().getByRole("button", { name: "Start preparing", exact: true }),
   ).toBeVisible({ timeout: 8000 });
+  await closePanel();
   console.log(
     "PASS: realtime transfer declarations, bank verification and preservation of open forms",
   );
@@ -279,16 +311,27 @@ try {
   await login(kitchenPage, kitchen.email);
   await expect(kitchenPage).toHaveURL(/\/admin\/kitchen$/);
   await expect(
-    kitchenPage.getByText(`Order #${zelle.order_number}`, { exact: true }),
+    kitchenPage.getByText(
+      `Order #${String(zelle.order_number).padStart(5, "0")}`,
+      { exact: true },
+    ),
   ).toBeVisible({ timeout: 8000 });
   await rpc(owner.client, "admin_advance_order", {
     p_key: randomUUID(),
     p_order: zelle.order_id,
     p_target: "preparing",
   });
+  await openCard(
+    kitchenPage.locator(`[data-order-id="${zelle.order_id}"]`),
+    kitchenPage,
+  );
   await expect(
-    kitchenPage.getByRole("button", { name: "Start packing", exact: true }),
+    panel(kitchenPage).getByRole("button", {
+      name: "Start packing",
+      exact: true,
+    }),
   ).toBeVisible({ timeout: 8000 });
+  await closePanel(kitchenPage);
   await kitchenPage.goto(origin + "/admin/service");
   await expect(kitchenPage).toHaveURL(/\/admin\/kitchen$/);
   console.log(
@@ -358,18 +401,25 @@ try {
   await expect(
     page.locator('[data-lane="preparing"] [data-order-id]'),
   ).toHaveCount(9 + preparingBefore);
-  await page.locator("[data-lane-scroll]").evaluateAll((elements) =>
+  const laneViewports = page.locator(
+    '[data-lane-scroll] > [data-slot="scroll-area-viewport"]',
+  );
+  await laneViewports.evaluateAll((elements) =>
     elements.forEach((el) => {
       el.scrollTop = 0;
     }),
   );
   await page
-    .locator('[data-lane="preparing"] [data-lane-scroll]')
+    .locator(
+      '[data-lane="preparing"] [data-lane-scroll] > [data-slot="scroll-area-viewport"]',
+    )
     .evaluate((el) => {
       el.scrollTop = 150;
     });
   const workspaceGeometry = await page.evaluate(() => {
-    const board = document.querySelector("[data-order-board]");
+    const board = document.querySelector(
+      '[data-order-board] > [data-slot="scroll-area-viewport"]',
+    );
     const heading = document.querySelector("h1").getBoundingClientRect();
     const before = { left: heading.left, top: heading.top };
     board.scrollLeft = 350;
@@ -394,21 +444,38 @@ try {
     throw new Error(
       `Board scrolling moves or expands the workspace: ${JSON.stringify(workspaceGeometry)}`,
     );
-  const scrolls = await page
-    .locator("[data-lane-scroll]")
-    .evaluateAll((elements) =>
-      elements.map((el) => ({
-        lane: el.closest("[data-lane]").dataset.lane,
-        top: el.scrollTop,
-        height: el.clientHeight,
-        total: el.scrollHeight,
-      })),
-    );
+  const scrolls = await laneViewports.evaluateAll((elements) =>
+    elements.map((el) => ({
+      lane: el.closest("[data-lane]").dataset.lane,
+      top: el.scrollTop,
+      height: el.clientHeight,
+      total: el.scrollHeight,
+      mask: getComputedStyle(el).maskImage,
+    })),
+  );
   if (
     scrolls.find((s) => s.lane === "preparing").top < 100 ||
     scrolls.some((s) => s.lane !== "preparing" && s.top !== 0)
   )
     throw new Error("Lane scrolling is not independent");
+  if (scrolls.some((s) => s.mask === "none"))
+    throw new Error("Vertical lane scrolling must keep its scroll-aware fade");
+  await expect(
+    page.locator(
+      '[data-lane="preparing"] [data-lane-scroll] > [data-slot="scroll-area-scrollbar"]',
+    ),
+  ).toBeHidden();
+  await expect(
+    page.locator(".order-lane-heading svg, .order-lane-heading p"),
+  ).toHaveCount(0);
+  await expect(
+    page.locator(
+      '[data-order-board] > [data-slot="scroll-area-scrollbar"][data-orientation="horizontal"]',
+    ),
+  ).toHaveCount(1);
+  await expect(
+    page.locator('[data-order-board] > [data-slot="scroll-area-viewport"]'),
+  ).toHaveClass(/scroll-fade-x/);
   await expect(
     page.getByRole("button", { name: /Start.*batch|cooking batch/i }),
   ).toHaveCount(0);
@@ -417,8 +484,8 @@ try {
     `select c.whatsapp_phone from churru_private.customers c join churru_private.orders o on o.customer_id=c.id where o.id='${zelle.order_id}'`,
   );
   const overrideOrder = await order(owner, "zelle", payerPhone);
-  await page
-    .locator(`[data-order-id="${overrideOrder.order_id}"]`)
+  await openCard(page.locator(`[data-order-id="${overrideOrder.order_id}"]`));
+  await panel()
     .getByRole("button", { name: "Record reported transfer", exact: true })
     .click();
   await expect(declarationDialog.getByLabel(/^Transfer sender/)).toHaveValue(
@@ -431,13 +498,11 @@ try {
   await declarationDialog
     .getByRole("spinbutton", { name: /^Transfer amount/ })
     .fill("10.00");
-  await declarationDialog
-    .getByRole("button", { name: "Save changes", exact: true })
-    .click();
-  await expect(declarationDialog).toBeHidden();
+  await savePanelForm();
   const repeatZelle = await order(owner, "zelle", payerPhone);
   const repeatCard = page.locator(`[data-order-id="${repeatZelle.order_id}"]`);
-  await repeatCard
+  await openCard(repeatCard);
+  await panel()
     .getByRole("button", { name: "Record reported transfer", exact: true })
     .click();
   await expect(declarationDialog.getByLabel(/^Transfer sender/)).toHaveValue(
@@ -452,8 +517,10 @@ try {
     "+15558880002",
     "Another Customer",
   );
-  await page
-    .locator(`[data-order-id="${separateCustomer.order_id}"]`)
+  await openCard(
+    page.locator(`[data-order-id="${separateCustomer.order_id}"]`),
+  );
+  await panel()
     .getByRole("button", { name: "Record reported transfer", exact: true })
     .click();
   await expect(declarationDialog.getByLabel(/^Transfer sender/)).toHaveValue(
@@ -503,35 +570,25 @@ try {
   const paidReviewCard = page.locator(
     `[data-order-id="${paidReviewOrder.order_id}"]`,
   );
+  await openCard(paidReviewCard);
   await expect(
-    paidReviewCard.getByRole("button", {
+    panel().getByRole("button", {
       name: "Resolve payment review",
       exact: true,
     }),
   ).toBeVisible();
   await expect(
-    paidReviewCard.getByRole("button", {
+    panel().getByRole("button", {
       name: "Record reported transfer",
       exact: true,
     }),
   ).toHaveCount(0);
-  await paidReviewCard
+  await panel()
     .getByRole("button", { name: "Resolve payment review", exact: true })
     .click();
-  const reviewDialog = page.getByRole("dialog", {
-    name: "Resolve payment review",
-    exact: true,
-  });
-  await reviewDialog
-    .getByRole("button", { name: "Save changes", exact: true })
-    .click();
-  await page
-    .getByRole("alertdialog")
-    .getByRole("button", { name: "Confirm", exact: true })
-    .click();
-  await expect(reviewDialog).toBeHidden();
+  await savePanelForm();
   await expect(
-    paidReviewCard.getByRole("button", {
+    panel().getByRole("button", {
       name: "Start preparing",
       exact: true,
     }),
@@ -539,23 +596,19 @@ try {
   console.log(
     "PASS: transfer amount comes from the order, optional amount corrections work, and a fully paid review is resolved without a zero-value declaration",
   );
-  // Menus navigate to details and authorized public tracking, rather than exposing bearer values on cards.
-  await repeatCard
-    .getByRole("button", {
-      name: `Actions for order #${repeatZelle.order_number}`,
-      exact: true,
-    })
-    .click();
+  // Tracking remains inside the detailed panel, never on the compact card.
+  await openCard(repeatCard);
   await expect(
-    page.getByRole("menuitem", { name: "View order", exact: true }),
+    panel().getByRole("button", { name: "View order", exact: true }),
   ).toBeVisible();
   const popupPromise = page.waitForEvent("popup");
-  await page
-    .getByRole("menuitem", { name: "Open tracking", exact: true })
+  await panel()
+    .getByRole("button", { name: "Open tracking", exact: true })
     .click();
   const trackingPage = await popupPromise;
   await expect(trackingPage).toHaveURL(/\/track\/[A-Za-z0-9_-]+$/);
   await trackingPage.close();
+  await closePanel();
   console.log(
     "PASS: independent board/column scrolling preserves the workspace heading and viewport bounds",
   );
@@ -875,7 +928,7 @@ try {
   await historyPage.goto(origin + "/admin/orders");
   const historyRow = historyPage.getByRole("row").filter({
     has: historyPage.getByRole("link", {
-      name: `#${repeatZelle.order_number}`,
+      name: `#${String(repeatZelle.order_number).padStart(5, "0")}`,
       exact: true,
     }),
   });
@@ -887,7 +940,7 @@ try {
   ).toBeVisible();
   await historyRow
     .getByRole("button", {
-      name: `Actions for order #${repeatZelle.order_number}`,
+      name: `Actions for order #${String(repeatZelle.order_number).padStart(5, "0")}`,
       exact: true,
     })
     .click();
@@ -974,7 +1027,7 @@ try {
   await expect(
     page.locator(`[data-order-id="${disconnected.order_id}"]`),
   ).toBeVisible({ timeout: 10000 });
-  await expect(page.locator('[data-live-state="live"]')).toBeVisible({
+  await expect(page.locator('[data-live-state="reconnecting"]')).toBeHidden({
     timeout: 15000,
   });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -1008,12 +1061,10 @@ try {
   const touchCard = touchPage.locator(
     `[data-order-id="${disconnected.order_id}"]`,
   );
-  await touchCard
-    .getByRole("button", { name: "Accept cash order", exact: true })
-    .tap();
-  await touchCard
-    .getByRole("button", { name: "Start preparing", exact: true })
-    .tap();
+  await openCard(touchCard, touchPage);
+  await confirmNext("Accept cash order", touchPage);
+  await confirmNext("Start preparing", touchPage);
+  await closePanel(touchPage);
   await expect(
     touchPage.locator(
       `[data-lane="preparing"] [data-order-id="${disconnected.order_id}"]`,

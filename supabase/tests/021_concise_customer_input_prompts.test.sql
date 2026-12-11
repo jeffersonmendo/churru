@@ -1,0 +1,13 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+set local search_path=public,extensions;
+select plan(7);
+select ok(churru_private.issue_message('payer_request',29,1500) like '%Escribe solo el nombre completo correcto del titular. Ejemplo: Jefferson López. No hagas otra transferencia.','Payer request asks for only the name and includes an example');
+select ok(churru_private.issue_message('payer_mismatch',29,1500) like '%Escribe solo el nombre completo correcto. Ejemplo: Jefferson López. No hagas otra transferencia.','Payer mismatch retains the warning and a direct answer format');
+select ok(churru_private.issue_message('vehicle_color',29,1500) like '%Escribe solo el color correcto de tu vehículo. Ejemplo: Blanco.','Color correction asks for only the color');
+select ok(churru_private.issue_message('vehicle_model',29,1500) like '%Escribe solo la marca y el modelo correctos de tu vehículo. Ejemplo: Toyota Corolla.','Model correction does not ask for the color');
+select ok(churru_private.issue_message('vehicle_details',29,1500) like '%Escribe solo la marca, el modelo y el color, en un mensaje. Ejemplo: Toyota Corolla blanco.','Full vehicle correction gives a one-message example');
+select ok(churru_private.issue_message('underpayment',29,1500,1200) like '%Quedan $3.00 pendientes.%','Financial report calculations are unchanged');
+select ok(churru_private.issue_message('vehicle_color',29,1500) like '⚠️ *Pedido #00029*%','Public order number formatting is preserved');
+select * from finish();
+rollback;
