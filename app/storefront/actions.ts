@@ -10,6 +10,7 @@ import {
 } from "@/lib/storefront/cart";
 import { publicClient, getCatalog } from "@/lib/storefront/server";
 import type { Json } from "@/lib/database.types";
+import { validOrderQuantities } from "@/lib/order-limits";
 
 export async function quoteStorefrontCart(
   input: unknown,
@@ -31,7 +32,10 @@ export async function prepareWhatsApp(
   input: unknown,
 ): Promise<
   | { ok: true; url: string; expiresAt: string }
-  | { ok: false; reason: "unavailable" | "changed" | "contact" | "invalid" }
+  | {
+      ok: false;
+      reason: "unavailable" | "changed" | "contact" | "invalid" | "limit";
+    }
 > {
   const parsed = z
     .object({
@@ -45,6 +49,8 @@ export async function prepareWhatsApp(
     .strict()
     .safeParse(input);
   if (!parsed.success) return { ok: false, reason: "invalid" };
+  if (!validOrderQuantities(parsed.data.items))
+    return { ok: false, reason: "limit" };
   const phone = whatsappPhone(process.env.WHATSAPP_ORDER_PHONE);
   if (!phone) return { ok: false, reason: "contact" };
   const catalog = await getCatalog();

@@ -25,6 +25,7 @@ import { toast } from "@/components/ui/toast";
 import { Spinner } from "@/components/ui/spinner";
 import { Separator } from "@/components/ui/separator";
 import { ModeToggle } from "@/components/mode-toggle";
+import { BrandLockup } from "@/components/brand-lockup";
 export function AuthForm({
   mode,
   notice,
@@ -69,10 +70,10 @@ export function AuthForm({
         </div>
         <Link
           href="/"
-          className="text-center text-3xl font-semibold tracking-tight text-primary"
+          className="mx-auto inline-flex"
+          aria-label="Churru"
         >
-          {t("churru3")}
-          <span className="text-foreground">.</span>
+          <BrandLockup />
         </Link>
         <Card>
           <CardHeader>

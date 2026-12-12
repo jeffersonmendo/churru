@@ -11,13 +11,31 @@ const context = await browser.newContext({
 await context.addCookies([{ name: "NEXT_LOCALE", value: "es", url: base }]);
 const page = await context.newPage();
 page.setDefaultTimeout(20_000);
+async function brandAppearance(selector) {
+  return page.locator(selector).evaluate((node) => {
+    const style = getComputedStyle(node);
+    const image = node.querySelector("img");
+    const mark = image.getBoundingClientRect();
+    return {
+      text: node.textContent,
+      family: style.fontFamily,
+      weight: style.fontWeight,
+      size: style.fontSize,
+      spacing: style.letterSpacing,
+      gap: style.gap,
+      dot: getComputedStyle(node.querySelector(".brand-dot")).color,
+      image: image.getAttribute("src"),
+      imageWidth: mark.width,
+      imageHeight: mark.height,
+    };
+  });
+}
 async function comboAction(index, name) {
   await page
     .locator(".store-bag-item")
     .nth(index)
-    .getByRole("button", { name: /Acciones del combo/ })
+    .getByRole("button", { name: `${name} ${index + 1}`, exact: true })
     .click();
-  await page.getByRole("menuitem", { name, exact: true }).click();
 }
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
@@ -28,8 +46,18 @@ page.on("request", (request) => {
 try {
   await page.goto(base, { waitUntil: "networkidle" });
   await page.getByRole("heading", { level: 1 }).waitFor();
+  const desktopBrand = await brandAppearance(".store-header .brand-lockup:visible");
+  for (const brand of await page.locator(".store-brand .brand-lockup").evaluateAll((nodes) =>
+    nodes.map((node) => ({
+      family: getComputedStyle(node).fontFamily,
+      weight: getComputedStyle(node).fontWeight,
+    })),
+  )) {
+    assert.match(brand.family, /Fredoka/i);
+    assert.equal(brand.weight, "600");
+  }
   assert.match(await page.locator("h1").innerText(), /Tu antojo/);
-  assert.equal(await page.locator(".store-inclusion").count(), 3);
+  assert.equal(await page.locator(".store-order-step").count(), 3);
   assert.equal(
     await page.locator(".store-hero-art .store-hero-cutout").count(),
     5,
@@ -119,13 +147,14 @@ try {
     fullPage: true,
   });
   await page.setViewportSize({ width: 390, height: 844 });
+  const mobileBrand = await brandAppearance(".store-header .brand-lockup:visible");
   await page.screenshot({
     path: ".e2e/storefront/landing-mobile.png",
     fullPage: true,
   });
   assert.ok(
     await page
-      .locator(".store-flavor-viewport")
+      .locator('.store-flavor-carousel [data-slot="carousel-content"]')
       .evaluate((node) => node.scrollWidth > node.clientWidth),
     "Flavor groups swipe horizontally on mobile",
   );
@@ -138,23 +167,113 @@ try {
   await page.locator('a[href="/combo-personal"]').first().click();
   await page.getByRole("heading", { level: 1 }).waitFor();
   await page.waitForURL("**/combo-personal");
-  await page.getByRole("heading", { name: "Arma tu combo." }).waitFor();
+  await page.getByRole("heading", { name: "Elige tus favoritos" }).waitFor();
+  assert.deepEqual(
+    await brandAppearance(".store-header-builder .brand-lockup:visible"),
+    mobileBrand,
+    "Personal combo uses the same brand as the landing header",
+  );
+  assert.match(
+    await page.locator(".store-draft-summary .store-summary-total > span").innerText(),
+    /Combo Personal Desde/,
+  );
   assert.match(page.url(), /combo-personal/);
   assert.equal(
-    await page.locator(".store-builder-heading .store-reset-icon").count(),
+    await page.locator(".store-footer:visible").count(),
     0,
-    "Reset is inside the summary, not the heading",
+    "Personal combo does not display the storefront footer",
+  );
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const mobileSummary = await page.locator(".store-draft-summary").boundingBox();
+  assert.ok(
+    mobileSummary && mobileSummary.y > 0 &&
+      mobileSummary.y + mobileSummary.height <= 844,
+    "The single mobile footer is visible while choosing products",
+  );
+  assert.equal(await page.locator(".store-draft-summary h2, .store-draft-summary .store-summary-items").count(), 0);
+  assert.equal(await page.locator(".store-mobile-bar").count(), 0);
+  for (const width of [320, 768, 1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const footer = await page.locator(".store-draft-summary").boundingBox();
+    const header = await page.locator(".store-header-builder:visible").boundingBox();
+    const builder = await page.locator(".store-builder").boundingBox();
+    assert.ok(header && builder && Math.abs(header.x - builder.x) < 1 &&
+      Math.abs(header.width - builder.width) < 1,
+      `Header aligns with the content at ${width}px`);
+    assert.deepEqual(
+      await brandAppearance(".store-header-builder .brand-lockup:visible"),
+      width <= 760 ? mobileBrand : desktopBrand,
+      `Brand appearance stays consistent at ${width}px`,
+    );
+    assert.ok(footer && footer.width <= 700 && footer.x >= 0 &&
+      footer.x + footer.width <= width && footer.y > 0 &&
+      footer.y + footer.height <= 844,
+      `The compact footer stays within the viewport at ${width}px`);
+    assert.ok(await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ), `No builder overflow at ${width}px`);
+    for (const alignment of await page.locator(".store-group-legend").evaluateAll(
+      (legends) => legends.map((legend) => {
+        const numberNode = legend.querySelector(".store-choice-number");
+        const number = numberNode.getBoundingClientRect();
+        const label = legend.querySelector(".store-group-label").getBoundingClientRect();
+        const numberStyle = getComputedStyle(numberNode);
+        return {
+          offset: Math.abs(number.y + number.height / 2 - label.y - label.height / 2),
+          border: numberStyle.borderTopWidth,
+          radius: numberStyle.borderRadius,
+          labelSize: getComputedStyle(legend).fontSize,
+        };
+      }),
+    )) {
+      assert.ok(alignment.offset < 1, `Step number and label align at ${width}px: ${JSON.stringify(alignment)}`);
+      assert.equal(alignment.border, "0px");
+      assert.equal(alignment.radius, "0px");
+      assert.equal(alignment.labelSize, "14px");
+    }
+    for (const spacing of await page.locator(
+      ".store-builder, .store-builder-heading, .store-builder-layout",
+    ).evaluateAll((nodes) => nodes.map((node) => ({
+      top: getComputedStyle(node).paddingTop,
+      bottom: getComputedStyle(node).paddingBottom,
+    })))) {
+      assert.equal(spacing.top, "0px");
+      assert.equal(spacing.bottom, "0px");
+    }
+  }
+  assert.equal(
+    await page.locator(".store-builder-heading h1").evaluate(
+      (node) => getComputedStyle(node).fontSize,
+    ),
+    "18px",
   );
   assert.equal(
-    await page.locator(".store-mobile-actions .store-reset-icon").innerText(),
-    "",
-    "Mobile reset is icon-only",
+    await page.locator(".store-builder-heading .store-reset-selection").count(),
+    0,
+    "The reset action has been removed",
   );
   assert.equal(
-    await page.locator(".store-draft-actions .store-reset-icon").innerText(),
-    "",
-    "Desktop reset is icon-only",
+    await page.locator(".store-draft-actions button").count(),
+    1,
+    "The footer only contains the add-to-bag action",
   );
+  const footerStyle = await page.locator(".store-draft-summary").evaluate((node) => {
+    const style = getComputedStyle(node);
+    return {
+      background: style.backgroundColor,
+      pageBackground: getComputedStyle(node.closest(".storefront")).backgroundColor,
+      shadow: style.boxShadow,
+      radius: style.borderRadius,
+      paddingTop: style.paddingTop,
+      paddingBottom: style.paddingBottom,
+    };
+  });
+  assert.equal(footerStyle.background, footerStyle.pageBackground);
+  assert.equal(footerStyle.shadow, "none");
+  assert.equal(footerStyle.radius, "0px");
+  assert.equal(footerStyle.paddingTop, "12px");
+  assert.equal(footerStyle.paddingBottom, "12px");
   const builderCopy = await page.locator(".store-builder").innerText();
   for (const removed of [
     "Full?",
@@ -176,7 +295,7 @@ try {
     ))
     assert.equal(border, "0px");
   assert.doesNotMatch(
-    await page.locator(".store-mobile-bar strong").innerText(),
+    await page.locator(".store-draft-summary .store-summary-total strong").innerText(),
     /—/,
     "The initial price has no dash placeholder",
   );
@@ -209,6 +328,17 @@ try {
       await section.locator(".store-group-count").innerText(),
       new RegExp(`${quantity} de ${quantity}`),
     );
+    assert.equal(
+      await section.locator(".store-group-count").getAttribute("data-complete"),
+      "true",
+    );
+    assert.equal(
+      await section.locator(".store-group-count").evaluate(
+        (node) => getComputedStyle(node).color,
+      ),
+      "rgb(39, 99, 65)",
+      "Completed groups use the success green",
+    );
   }
   // Saturated repeated choices must be reversible, including the original
   // first slot. Use real available options only; no test stock is added.
@@ -223,7 +353,7 @@ try {
       "A saturated card can clear its selection",
     );
     assert.equal(
-      await page.locator(".store-mobile-bar .store-primary-cta").isDisabled(),
+      await page.locator(".store-draft-actions .store-draft-submit").isDisabled(),
       true,
       "An incomplete combo cannot be added",
     );
@@ -277,7 +407,7 @@ try {
     }
   }
   const add = page
-    .locator(".store-mobile-bar")
+    .locator(".store-draft-summary")
     .getByRole("button", { name: /Añadir a la bolsa/ });
   await add.waitFor();
   await add.isEnabled();
@@ -287,7 +417,7 @@ try {
   });
   await page.waitForFunction(
     () =>
-      !document.querySelector(".store-mobile-bar .store-primary-cta")?.disabled,
+      !document.querySelector(".store-draft-actions .store-draft-submit")?.disabled,
     {},
     { timeout: 20_000 },
   );
@@ -297,15 +427,15 @@ try {
     .locator(".store-choice-card:not(:disabled)");
   if ((await drinkOptions.count()) > 1) {
     const previousTotal = await page
-      .locator(".store-mobile-bar strong")
+      .locator(".store-draft-summary .store-summary-total strong")
       .innerText();
     await page.evaluate(() => {
-      const bar = document.querySelector(".store-mobile-bar");
+      const bar = document.querySelector(".store-draft-summary");
       const samples = [];
       const observer = new MutationObserver(() =>
         samples.push({
           price: bar.querySelector("strong").textContent,
-          disabled: bar.querySelector(".store-primary-cta").disabled,
+          disabled: bar.querySelector(".store-draft-submit").disabled,
         }),
       );
       observer.observe(bar, {
@@ -319,7 +449,7 @@ try {
     await drinkOptions.nth(1).click();
     await page.waitForFunction(
       () =>
-        !document.querySelector(".store-mobile-bar .store-primary-cta")
+        !document.querySelector(".store-draft-actions .store-draft-submit")
           ?.disabled,
       {},
       { timeout: 20_000 },
@@ -341,13 +471,13 @@ try {
       "No dash flashes during repricing",
     );
     assert.doesNotMatch(
-      await page.locator(".store-mobile-bar strong").innerText(),
+      await page.locator(".store-draft-summary .store-summary-total strong").innerText(),
       /—/,
     );
     await drinkOptions.first().click();
     await page.waitForFunction(
       () =>
-        !document.querySelector(".store-mobile-bar .store-primary-cta")
+        !document.querySelector(".store-draft-actions .store-draft-submit")
           ?.disabled,
       {},
       { timeout: 20_000 },
@@ -358,10 +488,17 @@ try {
     fullPage: true,
   });
   const savedComboPrice = await page
-    .locator(".store-mobile-bar strong")
+    .locator(".store-draft-summary .store-summary-total strong")
     .innerText();
   await add.click();
   await page.getByRole("dialog").waitFor();
+  assert.equal(
+    await page.locator('.storefront-drawer [data-slot="drawer-description"]').evaluate(
+      (node) => getComputedStyle(node).textAlign,
+    ),
+    "left",
+    "The mobile handoff notice aligns with the drawer content",
+  );
   assert.equal(
     await page
       .locator(".storefront-drawer .store-summary-total strong")
@@ -386,36 +523,34 @@ try {
     JSON.parse(localStorage.getItem("churru:bag:v1")),
   );
   const bagItem = page.locator(".store-bag-item").first();
+  assert.equal(await bagItem.getAttribute("data-slot"), "card");
+  assert.equal(await bagItem.locator('[data-slot="card-header"]').count(), 1);
+  assert.equal(await bagItem.locator('[data-slot="card-content"]').count(), 1);
+  assert.equal(await bagItem.locator('[data-slot="card-footer"]').count(), 0);
   assert.ok((await bagItem.locator(".store-bag-thumbnail img").count()) > 0);
   const actionTrigger = bagItem.getByRole("button", {
-    name: "Acciones del combo 1",
+    name: "Editar combo 1",
     exact: true,
   });
-  assert.equal(await bagItem.getByRole("button").count(), 1);
+  assert.equal(await bagItem.getByRole("button").count(), 2);
   assert.equal(await actionTrigger.innerText(), "");
-  await actionTrigger.click();
-  await page
-    .getByRole("menuitem", { name: "Editar combo", exact: true })
-    .waitFor();
-  assert.equal(await page.getByRole("menuitem").count(), 2);
+  assert.equal(await page.getByRole("menuitem").count(), 0);
   assert.equal(
     await page
-      .getByRole("menuitem", { name: "Eliminar combo", exact: true })
-      .getAttribute("data-variant"),
-    "destructive",
+      .getByRole("button", { name: "Eliminar combo 1", exact: true })
+      .getAttribute("title"),
+    "Eliminar combo",
   );
   await page.screenshot({ path: ".e2e/storefront/bag-actions-mobile.png" });
-  await page.keyboard.press("Escape");
-  await page.getByRole("menu").waitFor({ state: "hidden" });
   const contentBox = await bagItem
-    .locator(".store-bag-item-content")
+    .locator('[data-slot="card-title"]')
     .boundingBox();
   const actionsBox = await bagItem
     .locator(".store-bag-item-actions")
     .boundingBox();
   assert.ok(
     contentBox && actionsBox && actionsBox.x >= contentBox.x + contentBox.width,
-    "Icon actions sit beside the combo instead of below it",
+    "Card actions sit beside the combo title in its header",
   );
   await page.locator(".store-bag-breakdown").waitFor();
   assert.match(
@@ -495,7 +630,7 @@ try {
   assert.equal(
     await actionTrigger.evaluate((button) => button === document.activeElement),
     true,
-    "Closing the editor returns focus to its combo menu",
+    "Closing the editor returns focus to its edit button",
   );
   await comboAction(0, "Editar combo");
   await editor.waitFor();
@@ -522,14 +657,34 @@ try {
   await page.getByRole("button", { name: "Cerrar bolsa", exact: true }).click();
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.evaluate(() => window.scrollTo(0, 300));
-  const headerBox = await page.locator(".store-header:visible").boundingBox();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const choicesBox = await page.locator(".store-choice-sections").boundingBox();
   const summaryBox = await page.locator(".store-draft-summary").boundingBox();
   assert.ok(
-    headerBox &&
+    choicesBox &&
       summaryBox &&
-      summaryBox.y >= headerBox.y + headerBox.height + 20,
-    "The sticky combo summary stays below the sticky header instead of sliding behind it",
+      summaryBox.y >= choicesBox.y + choicesBox.height + 20,
+    "At the end, the sticky footer rests after all choices",
+  );
+  assert.equal(
+    await page.locator(".store-draft-summary").evaluate(
+      (node) => getComputedStyle(node).position,
+    ),
+    "sticky",
+  );
+  assert.ok(summaryBox.width <= 700, "The footer is capped at 700px");
+  const submitBox = await page.locator(".store-draft-submit").boundingBox();
+  assert.ok(submitBox && submitBox.width <= 230 && submitBox.height <= 48,
+    "The submit button stays compact instead of stretching across the card");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const stickyBox = await page.locator(".store-draft-summary").boundingBox();
+  assert.ok(stickyBox && stickyBox.y > 0 && stickyBox.y + stickyBox.height <= 1000,
+    "The same desktop footer remains visible from the top of the builder");
+  assert.equal(
+    await page.locator(".store-builder-heading h1").evaluate(
+      (node) => getComputedStyle(node).fontSize,
+    ),
+    "18px",
   );
   await page.screenshot({
     path: ".e2e/storefront/summary-scrolled-desktop.png",
@@ -563,6 +718,15 @@ try {
   );
   await page.locator(".store-bag-breakdown").waitFor();
   await page.screenshot({ path: ".e2e/storefront/bag-desktop.png" });
+  const desktopClear = page.getByRole("button", { name: "Vaciar bolsa", exact: true });
+  assert.equal(await desktopClear.innerText(), "", "Clear bag is icon-only");
+  assert.equal(await desktopClear.locator("svg").count(), 1);
+  assert.equal(await page.locator(".store-bag-header-row").getByRole("button").count(), 1, "Only close belongs in the bag header");
+  const desktopActions = page.locator("[data-bag-actions]");
+  const continueBounds = await desktopActions.getByRole("button", { name: "Continuar por WhatsApp", exact: true }).boundingBox();
+  const clearBounds = await desktopClear.boundingBox();
+  assert.ok(clearBounds.x >= continueBounds.x + continueBounds.width, "Clear bag sits beside WhatsApp");
+  assert.equal(clearBounds.height, continueBounds.height);
   await comboAction(0, "Editar combo");
   await editor.waitFor();
   assert.equal(await editor.getAttribute("data-swipe-direction"), "right");
@@ -587,20 +751,6 @@ try {
   assert.equal(await page.locator(".store-bag-item").count(), 0);
   await page.keyboard.press("Escape");
   await page.getByRole("dialog").waitFor({ state: "hidden" });
-  await page.locator(".store-choice-card:not(:disabled)").first().click();
-  await page
-    .locator(".store-draft-actions")
-    .getByRole("button", { name: "Empezar de nuevo", exact: true })
-    .click();
-  for (const section of await groups.all())
-    assert.match(
-      await section.locator(".store-group-count").innerText(),
-      /^0 de/,
-    );
-  assert.equal(
-    await page.locator(".store-draft-actions .store-reset-icon").isDisabled(),
-    true,
-  );
   await page.evaluate((bag) => {
     localStorage.setItem(
       "churru:bag:v1",
@@ -656,16 +806,47 @@ try {
   await page.screenshot({ path: ".e2e/storefront/bag-three-mobile.png" });
   await comboAction(0, "Eliminar combo");
   assert.equal(await page.locator(".store-bag-item").count(), 2);
+  const draftBeforeClear = await page.evaluate(() => JSON.parse(localStorage.getItem("churru:bag:v1")).picks);
+  await page.evaluate(() => sessionStorage.setItem("churru:handoff:v1", JSON.stringify({ token: "test-stale-reference" })));
+  const clearBag = page.getByRole("button", { name: "Vaciar bolsa", exact: true });
+  await clearBag.click();
+  assert.equal(await page.locator(".store-bag-item").count(), 0);
+  await page.getByRole("heading", { name: "Aquí falta algo delicioso.", exact: true }).waitFor();
+  assert.equal(await page.locator("[data-bag-actions], .store-bag-breakdown").count(), 0);
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("churru:bag:v1")).items), []);
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("churru:bag:v1")).picks), draftBeforeClear, "Clearing the bag preserves the builder draft");
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("churru:handoff:v1")), null);
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  await page.reload({ waitUntil: "networkidle" });
+  await page.getByRole("button", { name: /Tu bolsa/ }).click();
+  await page.getByRole("heading", { name: "Aquí falta algo delicioso.", exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Switch to English" }).click();
-  await page.getByRole("heading", { name: "Build your combo." }).waitFor();
+  await page
+    .getByRole("heading", { name: "Pick your favorites" })
+    .waitFor();
+  assert.equal(await page.locator(".store-header:visible .brand-wordmark").innerText(), "churru.");
   if (await page.locator(".store-hero-motion").count())
     assert.equal(
       await page.locator(".store-hero-motion").getAttribute("data-cycle"),
       "0",
       "Reduced motion leaves the hero cycle unchanged",
     );
+  await page.goto(`${base}/en/login`, { waitUntil: "networkidle" });
+  await page.locator('a[aria-label="Churru"] .brand-lockup:visible').waitFor();
+  assert.deepEqual(
+    await brandAppearance('a[aria-label="Churru"] .brand-lockup:visible'),
+    mobileBrand,
+    "Staff sign-in shares the mobile header brand",
+  );
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  assert.deepEqual(
+    await brandAppearance('a[aria-label="Churru"] .brand-lockup:visible'),
+    desktopBrand,
+    "Staff sign-in shares the desktop header brand",
+  );
   assert.deepEqual(posters, [], "No posters requested by the storefront");
   assert.deepEqual(errors, [], "No browser runtime errors");
   console.log(

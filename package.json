@@ -36,6 +36,7 @@
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "date-fns": "^4.4.0",
+    "embla-carousel-react": "^8.6.0",
     "libphonenumber-js": "^1.13.17",
     "next": "16.4.6",
     "next-intl": "^4.16.2",

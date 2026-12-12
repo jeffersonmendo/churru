@@ -24,13 +24,17 @@ export type Sender = (
   reply: Reply,
   deadline: number,
 ) => Promise<string>;
-const beforeKitchen = new Set([
+const withoutTrackingButton = new Set([
   "received",
   "payment_declared",
   "payment_method_changed",
   "payer_corrected",
   "expired",
   "feedback_requested",
+  "preparing",
+  "packing",
+  "ready",
+  "delivered",
 ]);
 
 export async function deliverNotifications(
@@ -84,7 +88,7 @@ export async function deliverNotifications(
           order.kitchen_status,
         );
       const tracking =
-        token && accepted && !beforeKitchen.has(notification.event_type)
+        token && accepted && !withoutTrackingButton.has(notification.event_type)
           ? trackingUrl(token, appUrl)
           : "";
       const menu = (await backend.rpc(

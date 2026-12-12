@@ -32,7 +32,7 @@ import {
   type OrderWorkflowStep,
 } from "./order-workflow-context";
 import { StatusBadge } from "./data-table";
-import { ProductThumbnail } from "./product-thumbnail";
+import { OrderContents } from "./order-contents";
 import { ComboAdjustmentLine } from "./combo-adjustment-line";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -244,59 +244,7 @@ export function OrderDrawer({
                       </Section>
                     )}
                     <Section title={t("orderContents")}>
-                      {rows(o.items).length > 0 && (
-                        <ul className="flex flex-col gap-3">
-                          {rows(o.items).map((item) => (
-                            <li
-                              key={text(item.id)}
-                              className="flex flex-col gap-1"
-                            >
-                              <div className="flex justify-between gap-3">
-                                <strong>
-                                  {number(item.quantity)} ×{" "}
-                                  {text(item.combo_name)}
-                                </strong>
-                                {!restricted && (
-                                  <span>
-                                    {money(
-                                      number(item.unit_price_cents) *
-                                        number(item.quantity),
-                                    )}
-                                  </span>
-                                )}
-                              </div>
-                              {rows(item.selections).length > 0 && (
-                                <p className="text-sm text-muted-foreground">
-                                  {rows(item.selections)
-                                    .map(
-                                      (s) =>
-                                        `${number(s.quantity)} × ${text(s.name)}`,
-                                    )
-                                    .join(" · ")}
-                                </p>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                      <ul className="flex flex-col gap-3">
-                        {rows(o.components).map((c) => (
-                          <li
-                            key={text(c.id)}
-                            className="flex items-center gap-3"
-                          >
-                            <ProductThumbnail
-                              product={{ ...c, name: c.product_name ?? c.name }}
-                            />
-                            <span className="min-w-0 flex-1 break-words">
-                              {text(c.product_name ?? c.name)}
-                            </span>
-                            <Badge variant="outline">
-                              ×{number(c.quantity)}
-                            </Badge>
-                          </li>
-                        ))}
-                      </ul>
+                      <OrderContents order={o} showPrices={!restricted} />
                       {!restricted && (
                         <>
                           <Separator />

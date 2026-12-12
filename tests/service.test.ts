@@ -9,6 +9,7 @@ import {
   serviceLane,
   serviceStageAction,
   orderCardComponents,
+  orderComboGroups,
   reportableIssueKinds,
   serviceIssueFocus,
   orderCardPresentation,
@@ -112,6 +113,187 @@ test("service card contents hide packaging and order churros, drinks and sauces 
     ["churro", "drink", "sauce"],
   );
   assert.deepEqual(order, original);
+});
+
+test("legacy component-only summaries sum repeated products without changing the order", () => {
+  for (const kitchen_status of ["preparing", "packing"]) {
+    const order = {
+      status: "confirmed",
+      kitchen_status,
+      components: [
+        {
+          id: "drink-1",
+          product_id: "malt",
+          name: "Malt",
+          category: "drinks",
+          quantity: 1,
+        },
+        {
+          id: "ham-1",
+          product_id: "ham",
+          name: "Ham churro",
+          category: "churros",
+          quantity: 1,
+          image_url: "/ham.png",
+        },
+        {
+          id: "sauce-1",
+          product_id: "pink",
+          name: "Pink sauce",
+          category: "sauces",
+          quantity: 1,
+        },
+        {
+          id: "ham-2",
+          product_id: "ham",
+          name: "Ham churro",
+          category: "churros",
+          quantity: 2,
+        },
+        {
+          id: "drink-2",
+          product_id: "malt",
+          name: "Malt",
+          category: "drinks",
+          quantity: 1,
+        },
+        {
+          id: "sauce-2",
+          product_id: "pink",
+          name: "Pink sauce",
+          category: "sauces",
+          quantity: 2,
+        },
+        { id: "bag", product_id: "bag", category: "packaging", quantity: 2 },
+      ],
+    };
+    const original = structuredClone(order);
+    assert.equal(orderCardPresentation(order).products, true);
+    const components = orderCardComponents(order);
+    assert.deepEqual(
+      components.map(({ product_id, quantity }) => ({ product_id, quantity })),
+      [
+        { product_id: "ham", quantity: 3 },
+        { product_id: "malt", quantity: 2 },
+        { product_id: "pink", quantity: 3 },
+      ],
+    );
+    assert.equal(components[0].image_url, "/ham.png");
+    assert.equal(components[0].id, "ham-1");
+    assert.deepEqual(order, original);
+    assert.deepEqual(orderCardComponents(order), components);
+  }
+});
+
+test("service cards never merge distinct or unidentified products just because their names match", () => {
+  const components = [
+    {
+      id: "first",
+      product_id: "one",
+      name: "Churro",
+      category_slug: "churros",
+      quantity: 1,
+    },
+    {
+      id: "second",
+      product_id: "two",
+      name: "Churro",
+      category_slug: "churros",
+      quantity: 2,
+    },
+    { id: "third", name: "Churro", category_slug: "churros", quantity: 3 },
+    { id: "fourth", name: "Churro", category_slug: "churros", quantity: 4 },
+    { name: "Churro", category_slug: "churros", quantity: 5 },
+    { name: "Churro", category_slug: "churros", quantity: 6 },
+  ];
+  assert.deepEqual(orderCardComponents({ components }), components);
+});
+
+test("combo blocks keep every physical combo separate, even with identical choices", () => {
+  const selections = [
+    { product_id: "ham", name: "Ham churro", quantity: 1 },
+    { product_id: "guava", name: "Guava churro", quantity: 1 },
+    { product_id: "malt", name: "Malt", quantity: 1 },
+  ];
+  const item = {
+    combo_id: "personal",
+    combo_name: "Personal combo",
+    quantity: 1,
+    unit_price_cents: 1800,
+    selections,
+  };
+  const order = {
+    items: [
+      { ...item, id: "first" },
+      {
+        ...item,
+        id: "second",
+        quantity: 2,
+        selections: [...selections].reverse(),
+      },
+      {
+        ...item,
+        id: "third",
+        unit_price_cents: 1500,
+        selections: [
+          ...selections.slice(0, 2),
+          { product_id: "cola", name: "Cola", quantity: 1 },
+        ],
+      },
+      { ...item, id: "fourth", unit_price_cents: 1900 },
+    ],
+  };
+  const original = structuredClone(order);
+  const groups = orderComboGroups(order);
+  assert.deepEqual(
+    groups.map((g) => [g.id, g.quantity, g.unitPriceCents]),
+    [
+      ["first:0", 1, 1800],
+      ["second:0", 1, 1800],
+      ["second:1", 1, 1800],
+      ["third:0", 1, 1500],
+      ["fourth:0", 1, 1900],
+    ],
+  );
+  assert.deepEqual(
+    groups[0].components.map((c) => c.quantity),
+    [1, 1, 1],
+  );
+  assert.deepEqual(order, original);
+});
+
+test("combo contents use linked historical quantities once and hide packaging", () => {
+  const order = {
+    items: [
+      {
+        id: "combo-line",
+        combo_name: "Personal combo",
+        quantity: 2,
+        selections: [{ product_id: "churro", name: "Churro", quantity: 2 }],
+      },
+    ],
+    components: [
+      {
+        order_item_id: "combo-line",
+        product_id: "churro",
+        product_name: "Churro",
+        category_slug: "churros",
+        quantity: 4,
+      },
+      {
+        order_item_id: "combo-line",
+        product_id: "bag",
+        product_name: "Bag",
+        category_slug: "packaging",
+        quantity: 2,
+      },
+    ],
+  };
+  const groups = orderComboGroups(order);
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].quantity, 1);
+  assert.equal(groups[0].components.length, 1);
+  assert.equal(groups[0].components[0].quantity, 2);
 });
 
 test("the issue focus chooses one real action and recognizes a customer's supplement notice", () => {

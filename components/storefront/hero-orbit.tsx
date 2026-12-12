@@ -1,7 +1,7 @@
 "use client";
 
 import Image, { getImageProps } from "next/image";
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { PauseIcon, PlayIcon } from "@hugeicons/core-free-icons";
 import { Button } from "@/components/ui/button";
@@ -12,13 +12,21 @@ import { storefrontCopy } from "@/lib/storefront/copy";
 const IMAGE_SIZES = "(max-width: 760px) 180px, 305px";
 
 export function HeroOrbit({ locale }: { locale: string }) {
+  const root = useRef<HTMLDivElement>(null);
   const [cycle, setCycle] = useState(0);
-  const [phase, setPhase] = useState<"enter" | "out" | "idle">("enter");
+  const [phase, setPhase] = useState<"enter" | "out" | "idle">("idle");
   const [paused, setPaused] = useState(false);
   const [reduced, setReduced] = useState(false);
   const t = storefrontCopy(locale);
 
   useEffect(() => {
+    const element = root.current;
+    if (!element) return;
+    const products = Array.from(
+      element.querySelectorAll<HTMLElement>(".store-hero-floater"),
+    );
+    const visibleProducts = new Set<Element>();
+    let inView = false;
     const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
     let timer: ReturnType<typeof setTimeout> | undefined;
     let preloaded = false;
@@ -26,7 +34,10 @@ export function HeroOrbit({ locale }: { locale: string }) {
       if (timer !== undefined) clearTimeout(timer);
     };
     const canAnimate = () =>
-      !paused && !preference.matches && document.visibilityState === "visible";
+      inView &&
+      !paused &&
+      !preference.matches &&
+      document.visibilityState === "visible";
     const schedule = () => {
       clear();
       if (!canAnimate()) {
@@ -65,14 +76,39 @@ export function HeroOrbit({ locale }: { locale: string }) {
       }, 5200);
     };
     const synchronize = () => {
+      element.dataset.offscreen = String(
+        !inView || document.visibilityState !== "visible",
+      );
       setReduced(preference.matches);
       schedule();
     };
+    // Observe visibility boundaries, never run a handler on every scroll event.
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const visible =
+            entry.isIntersecting && entry.intersectionRatio >= 0.01;
+          (entry.target as HTMLElement).dataset.offscreen = String(!visible);
+          if (visible) visibleProducts.add(entry.target);
+          else visibleProducts.delete(entry.target);
+        }
+        const nextInView = visibleProducts.size > 0;
+        if (nextInView === inView) return;
+        inView = nextInView;
+        synchronize();
+      },
+      { threshold: 0.01 },
+    );
+    for (const product of products) {
+      product.dataset.offscreen = "true";
+      observer.observe(product);
+    }
     synchronize();
     preference.addEventListener("change", synchronize);
     document.addEventListener("visibilitychange", synchronize);
     return () => {
       clear();
+      observer.disconnect();
       preference.removeEventListener("change", synchronize);
       document.removeEventListener("visibilitychange", synchronize);
     };
@@ -80,6 +116,7 @@ export function HeroOrbit({ locale }: { locale: string }) {
 
   return (
     <div
+      ref={root}
       className="store-hero-motion"
       data-cycle={cycle}
       data-phase={phase}

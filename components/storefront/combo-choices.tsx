@@ -41,17 +41,19 @@ export function ComboChoices({
         const selected = picks[group.id] ?? [];
         return (
           <FieldSet key={group.id} className="store-choice-section">
-            <FieldLegend className="store-group-legend">
-              <span className="store-step-number">0{index + 1}</span>
-              <span>
-                {t.chooseGroup} {group.name.toLocaleLowerCase(locale)}
-              </span>
-              <span
-                className="store-group-count"
-                data-complete={selected.length === group.quantity}
-                aria-live="polite"
-              >
-                {selected.length} {t.of} {group.quantity} {t.selected}
+            <FieldLegend variant="label" className="store-group-legend">
+              <span className="store-group-heading">
+                <span className="store-choice-number">0{index + 1}</span>
+                <span className="store-group-label">
+                  {t.chooseGroup} {group.name.toLocaleLowerCase(locale)}
+                </span>
+                <span
+                  className="store-group-count"
+                  data-complete={selected.length === group.quantity}
+                  aria-live="polite"
+                >
+                  {selected.length} {t.of} {group.quantity} {t.selected}
+                </span>
               </span>
             </FieldLegend>
             <ToggleGroup

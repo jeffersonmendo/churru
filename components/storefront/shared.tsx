@@ -14,7 +14,10 @@ import {
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { setLocale } from "@/i18n/actions";
+import { BrandLockup } from "@/components/brand-lockup";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { storefrontCopy } from "@/lib/storefront/copy";
 import type { Catalog, Product } from "@/lib/storefront/cart";
 
@@ -39,20 +42,19 @@ export function Arrow() {
 export function Brand() {
   return (
     <Link className="store-brand" href="/" aria-label="Churru">
-      <span className="store-brand-mark">
-        <Image src="/churru-mark.svg" alt="" width={40} height={40} />
-      </span>
-      <span>
-        churru<span className="store-brand-dot">.</span>
-      </span>
+      <BrandLockup />
     </Link>
   );
 }
 export function StoreHeader({
+  alignWithContent = false,
   bagCount,
+  bagFeedback = 0,
   onBag,
 }: {
+  alignWithContent?: boolean;
   bagCount?: number;
+  bagFeedback?: number;
   onBag?: () => void;
 }) {
   const locale = useLocale();
@@ -61,7 +63,9 @@ export function StoreHeader({
   const [pending, startTransition] = useTransition();
   const [failed, setFailed] = useState(false);
   return (
-    <header className="store-header">
+    <header
+      className={cn("store-header", alignWithContent && "store-header-builder")}
+    >
       <Brand />
       <nav aria-label={t.menu}>
         <Button
@@ -85,14 +89,20 @@ export function StoreHeader({
         {failed && <span role="alert">{t.errorUnavailable}</span>}
         {onBag ? (
           <Button
-            variant="outline"
+            variant={bagCount ? "default" : "outline"}
             className="store-bag-button"
+            data-feedback={bagFeedback}
+            data-attention={
+              bagFeedback > 0 ? (bagFeedback % 2 ? "odd" : "even") : undefined
+            }
             onClick={onBag}
             aria-label={`${t.bag} (${bagCount ?? 0})`}
           >
             <HugeiconsIcon icon={ShoppingBag01Icon} data-icon="inline-start" />
             <span className="store-bag-label">{t.bag}</span>
-            <span className="store-bag-count">{bagCount ?? 0}</span>
+            <Badge variant="secondary" className="min-w-6 tabular-nums">
+              {bagCount ?? 0}
+            </Badge>
           </Button>
         ) : (
           <Button

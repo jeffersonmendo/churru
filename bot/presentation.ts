@@ -59,6 +59,17 @@ export const labels: Record<string, string> = {
 export const label = (value: string) => labels[value] ?? "Por consultar";
 // Prevent customer/catalog text from opening formatting spans in WhatsApp.
 export const plain = (value: string) => value.replace(/[*_~`]/g, "").trim();
+
+/** Short picker labels only; receipts and stored product names stay unchanged. */
+export function selectionProductName(name: string, category?: string) {
+  const full = plain(name);
+  if (category !== "churros") return full;
+  const flavor = full.replace(/^churros?\s+(?:de\s+)?/i, "").trim();
+  return flavor
+    ? flavor.charAt(0).toLocaleUpperCase("es") + flavor.slice(1)
+    : full;
+}
+
 export const time = (date: string, zone: string) => {
   if (!Number.isFinite(Date.parse(date))) return "por confirmar";
   return new Date(date).toLocaleTimeString("es-US", {

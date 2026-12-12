@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { advance } from "./engine";
+import { MAX_ORDER_COMBOS } from "../lib/order-limits";
 import {
   json,
   RpcError,
@@ -124,6 +125,10 @@ export async function processMessage(
           text =
             "⚠️ *Los precios o las opciones cambiaron.*\nRevisa tu pedido para aprobar un nuevo total. *No se creó un pedido.*";
           state = "welcome";
+          delete context.quote;
+        } else if (error.message === "Customer order exceeds 5 combos") {
+          text = `⚠️ Puedes pedir hasta ${MAX_ORDER_COMBOS} combos en este pedido. Revisa y edita las cantidades; no se creó un pedido.`;
+          state = "review";
           delete context.quote;
         } else if (recoverable.has(error.message)) {
           text = [

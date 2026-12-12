@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { webCartMessage } from "../cart-handoff";
 
 export const itemSchema = z
   .object({
@@ -18,6 +19,8 @@ export const itemSchema = z
       .max(100),
   })
   .strict();
+// Structural validation restores older bags without silently discarding them.
+// Customer checkout applies the current shared order limit separately.
 export const itemsSchema = z
   .array(itemSchema)
   .min(1)
@@ -184,9 +187,11 @@ export function whatsappPhone(value: string | undefined) {
   return /^[1-9]\d{7,14}$/.test(digits) ? digits : null;
 }
 export function handoffUrl(phone: string, token: string) {
-  if (!whatsappPhone(phone) || !/^[A-Za-z0-9_-]{43,128}$/.test(token))
+  const recipient = whatsappPhone(phone);
+  if (!recipient || !/^[A-Za-z0-9_-]{43,128}$/.test(token))
     throw new Error("Invalid handoff");
-  return `https://wa.me/${phone}?text=${encodeURIComponent(`Continuar ${token}`)}`;
+  // Skip wa.me: its redirect replaces four-byte UTF-8 emoji with U+FFFD.
+  return `https://api.whatsapp.com/send/?phone=${recipient}&text=${encodeURIComponent(webCartMessage(token))}`;
 }
 
 /** Stable, display-only ordering: selectable products first, sold-out products last. */

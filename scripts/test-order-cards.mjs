@@ -111,13 +111,19 @@ const items = [
   },
 ];
 let orderNumber = 0;
-async function order(owner, method = "cash", phone, customerName) {
-  const quote = await rpc(owner.client, "quote_cart", { p_items: items });
+async function order(
+  owner,
+  method = "cash",
+  phone,
+  customerName,
+  orderItems = items,
+) {
+  const quote = await rpc(owner.client, "quote_cart", { p_items: orderItems });
   return rpc(owner.client, "admin_create_manual_order", {
     p_key: randomUUID(),
     p_customer_name: customerName,
     p_phone: phone ?? `+1555010${String(++orderNumber).padStart(4, "0")}`,
-    p_items: items,
+    p_items: orderItems,
     p_quote_fingerprint: quote.fingerprint,
     p_payment_method: method,
     p_tracking_token:
@@ -490,6 +496,55 @@ try {
   await page.screenshot({ path: "/tmp/churru-service-scroll.png" });
   console.log(
     "PASS: column scrolling preserves the fixed header gutter, scroll-aware fade and white product surfaces in dark mode",
+  );
+  sql(
+    "update churru_private.products set image_url='/drink-coca-cola.png' where sku='DR-COKE';",
+  );
+  const repeated = await order(owner, "cash", undefined, "Combo Example", [
+    { ...items[0], quantity: 2 },
+  ]);
+  await rpc(owner.client, "admin_accept_manual_cash", {
+    p_key: randomUUID(),
+    p_order: repeated.order_id,
+  });
+  for (const stage of ["preparing", "packing"]) {
+    await rpc(owner.client, "admin_advance_order", {
+      p_key: randomUUID(),
+      p_order: repeated.order_id,
+      p_target: stage,
+    });
+    await page.reload();
+    const comboBlocks = card(repeated.order_id).locator("[data-order-combo]");
+    await expect(comboBlocks).toHaveCount(2);
+    for (let index = 0; index < 2; index++) {
+      await expect(comboBlocks.nth(index)).toContainText("1 × Combo Churru");
+      await expect(
+        comboBlocks.nth(index).locator("[data-product-category]"),
+      ).toHaveCount(3);
+      await expect(
+        comboBlocks.nth(index).getByText("Churro de queso", { exact: true }),
+      ).toHaveCount(1);
+      await expect(
+        comboBlocks
+          .nth(index)
+          .getByRole("img", { name: "Coca-Cola", exact: true }),
+      ).toBeVisible();
+    }
+    await openOrder(repeated.order_id);
+    await expect(drawer().locator("[data-order-combo]")).toHaveCount(2);
+    await expect(
+      drawer().getByText("Churro de queso", { exact: true }),
+    ).toHaveCount(2);
+    await expect(
+      drawer().locator('[data-product-category="packaging"]'),
+    ).toHaveCount(0);
+    await expect(
+      drawer().getByRole("img", { name: "Coca-Cola", exact: true }),
+    ).toHaveCount(2);
+    await closeOrder();
+  }
+  console.log(
+    "PASS: identical combos remain separate with their own products and images, without duplicate drawer lists",
   );
   if (errors.length) throw new Error(errors.join("\n"));
   console.log(

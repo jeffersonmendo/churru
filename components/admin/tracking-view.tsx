@@ -6,7 +6,7 @@ import { ComboAdjustmentLine } from "./combo-adjustment-line";
 import { TrackingFeedback } from "./tracking-feedback";
 
 import Image from "next/image";
-import { Fredoka } from "next/font/google";
+import { BrandLockup } from "@/components/brand-lockup";
 import { cn } from "@/lib/utils";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
@@ -35,12 +35,6 @@ import {
 } from "@/lib/admin/tracking";
 import { Separator } from "@/components/ui/separator";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
-
-const brandFont = Fredoka({
-  subsets: ["latin"],
-  weight: "600",
-  display: "swap",
-});
 
 const stageIconColors = {
   received: "bg-warning text-background",
@@ -161,22 +155,7 @@ export function TrackingView({
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-1 px-5 sm:px-8">
               <div className="mb-7 flex items-center justify-between gap-4">
                 <div className="flex items-center gap-2" aria-label="Churru">
-                  <Image
-                    src="/logo.svg"
-                    alt=""
-                    width={40}
-                    height={40}
-                    className="-m-3 size-12"
-                    preload
-                  />
-                  <span
-                    className={cn(
-                      brandFont.className,
-                      "text-2xl font-semibold tracking-tight text-foreground",
-                    )}
-                  >
-                    Churru
-                  </span>
+                  <BrandLockup />
                 </div>
                 <p
                   className="shrink-0 text-sm font-medium text-muted-foreground"

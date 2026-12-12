@@ -17,6 +17,8 @@ import {
 } from "../lib/storefront/cart";
 import { flavorShowcase } from "../lib/storefront/showcase";
 import { storefrontCopy } from "../lib/storefront/copy";
+import { webCartMessage, webCartReference } from "../lib/cart-handoff";
+import { comboCount, validOrderQuantities } from "../lib/order-limits";
 const combo: Combo = {
   id: "10000000-0000-4000-8000-000000000001",
   name: "Personal",
@@ -164,11 +166,37 @@ test("repeated cards compact to RPC quantities and unavailable products cannot c
 test("WhatsApp handoff uses a separate secure reference, not the Meta phone resource ID or an order number", () => {
   const token = "a".repeat(43);
   const url = new URL(handoffUrl("15551234567", token));
-  assert.equal(url.hostname, "wa.me");
-  assert.equal(url.searchParams.get("text"), `Continuar ${token}`);
+  assert.equal(url.hostname, "api.whatsapp.com");
+  assert.equal(url.pathname, "/send/");
+  assert.equal(url.searchParams.get("phone"), "15551234567");
+  assert.equal(url.searchParams.get("text"), webCartMessage(token));
+  assert.ok(url.searchParams.get("text")!.includes("🧡"));
+  assert.ok(handoffUrl("15551234567", token).includes("%F0%9F%A7%A1"));
+  assert.ok(!url.searchParams.get("text")!.includes("\uFFFD"));
+  assert.match(
+    url.searchParams.get("text")!,
+    /Ya armé mi bolsa en la web y quiero continuar con el pago/,
+  );
   assert.equal(whatsappPhone("+1 (555) 123-4567"), "15551234567");
   assert.equal(whatsappPhone("https://evil.test"), null);
   assert.throws(() => handoffUrl("15551234567", "12345"));
+});
+test("web references accept friendly messages and old links without confusing payment navigation", () => {
+  const token = "a".repeat(43);
+  for (const message of [
+    webCartMessage(token),
+    `Continuar ${token}`,
+    `CHURRU:${token}`,
+    `Mi pedido desde la web\nReferencia: CHURRU:${token}`,
+  ])
+    assert.equal(webCartReference(message), token);
+  for (const message of [
+    "Continuar al pago",
+    "Continuar",
+    "CHURRU:invalid",
+    `${webCartMessage(token)}\nReferencia: CHURRU:${"b".repeat(43)}`,
+  ])
+    assert.equal(webCartReference(message), null);
 });
 test("storefront copy is bilingual with matching keys and no poster asset references in UI", () => {
   assert.deepEqual(
@@ -286,6 +314,52 @@ test("the bag uses a drawer on every viewport and totals never render a dash pla
   assert.match(source, /scroll-fade overflow-y-auto p-4/);
   assert.doesNotMatch(source, /"—"/);
   assert.match(source, /displayQuote/);
+});
+
+test("the clear-bag action is icon-only beside checkout and clears the stale handoff", () => {
+  const source = readFileSync(
+    new URL("../components/storefront/combo-builder.tsx", import.meta.url),
+    "utf8",
+  );
+  const footer = source.slice(
+    source.indexOf('<DrawerFooter className="store-bag-footer">'),
+  );
+  assert.match(footer, /data-bag-actions/);
+  assert.match(footer, /aria-label=\{t\.clearBag\}/);
+  assert.match(footer, /updateBag\(\[\]\)/);
+  assert.match(footer, /icon=\{Delete02Icon\}/);
+  assert.doesNotMatch(footer, />\s*\{t\.clearBag\}/);
+  assert.equal(storefrontCopy("es").clearBag, "Vaciar bolsa");
+  assert.equal(storefrontCopy("en").clearBag, "Clear bag");
+});
+
+test("structural cart restoration keeps valid older bags available for removal or correction", () => {
+  const item = makeItem(combo, { [group]: [a, a] });
+  assert.ok(itemsSchema.safeParse([{ ...item, quantity: 50 }]).success);
+  assert.equal(
+    itemsSchema.safeParse([{ ...item, quantity: 51 }]).success,
+    false,
+  );
+  assert.equal(
+    itemsSchema.safeParse([
+      { ...item, quantity: 30 },
+      { ...item, quantity: 21 },
+    ]).success,
+    false,
+  );
+});
+
+test("web checkout caps physical combos at five without dropping legacy bags", () => {
+  const item = makeItem(combo, { [group]: [a, a] });
+  assert.ok(validOrderQuantities([{ ...item, quantity: 5 }]));
+  assert.ok(validOrderQuantities([{ ...item, quantity: 4 }, item]));
+  assert.equal(comboCount([{ ...item, quantity: 4 }, item]), 5);
+  assert.equal(validOrderQuantities([{ ...item, quantity: 4 }, { ...item, quantity: 2 }]), false);
+  assert.equal(validOrderQuantities([{ ...item, quantity: 6 }]), false);
+  assert.ok(itemsSchema.safeParse([{ ...item, quantity: 6 }]).success, "Old bags remain visible, not silently discarded");
+  const source = readFileSync(new URL("../app/storefront/actions.ts", import.meta.url), "utf8");
+  assert.ok(source.indexOf("validOrderQuantities(parsed.data.items)") < source.indexOf('rpc("create_cart"'));
+  assert.match(storefrontCopy("es").max, /5 combos/);
 });
 
 test("display ordering puts sold-out products last without mutating catalog order or selections", () => {

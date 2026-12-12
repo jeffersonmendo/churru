@@ -5,19 +5,18 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import {
   ShoppingBag01Icon,
   Cancel01Icon,
-  RefreshIcon,
-  Edit02Icon,
+  Pen01Icon,
   Delete02Icon,
-  MoreHorizontalIcon,
 } from "@hugeicons/core-free-icons";
 import { ComboChoices } from "./combo-choices";
 import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-} from "@/components/ui/dropdown-menu";
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
@@ -31,6 +30,14 @@ import {
 } from "@/components/ui/drawer";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { toast } from "@/components/ui/toast";
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+  CardAction,
+  CardContent,
+} from "@/components/ui/card";
 import {
   itemsSchema,
   picksForItem,
@@ -43,17 +50,17 @@ import {
 } from "@/lib/storefront/cart";
 import { storefrontCopy, price } from "@/lib/storefront/copy";
 import {
+  MAX_ORDER_COMBOS,
+  comboCount,
+  validOrderQuantities,
+} from "@/lib/order-limits";
+import { bagAgeMinutes, shouldConfirmBagAddition } from "@/lib/storefront/bag";
+import {
   prepareWhatsApp,
   quoteStorefrontCart,
   refreshStorefrontCatalog,
 } from "@/app/storefront/actions";
-import {
-  Arrow,
-  ProductImage,
-  StoreFooter,
-  StoreHeader,
-  WhatsAppMark,
-} from "./shared";
+import { Arrow, ProductImage, StoreHeader, WhatsAppMark } from "./shared";
 
 const STORAGE_KEY = "churru:bag:v1";
 function useQuote(
@@ -227,6 +234,16 @@ export function ComboBuilder({
   const [comboId, setComboId] = useState(initialCatalog?.combos[0]?.id ?? "");
   const [picks, setPicks] = useState<Picks>({});
   const [items, setItems] = useState<CartItem[]>([]);
+  const [bagModifiedAt, setBagModifiedAt] = useState<number | null>(null);
+  const [bagFeedback, setBagFeedback] = useState(0);
+  const bagReminder = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [staleBag, setStaleBag] = useState<{ minutes: number | null } | null>(
+    null,
+  );
+  const [staleBagOpen, setStaleBagOpen] = useState(false);
+  const addReturnFocus = useRef<HTMLButtonElement | null>(null);
+  const staleBagTitleFocus = useRef<HTMLHeadingElement | null>(null);
+  const openBagAfterConfirmation = useRef(false);
   const [restored, setRestored] = useState(false);
   const [editing, setEditing] = useState<number | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -255,13 +272,27 @@ export function ComboBuilder({
     quoteRevision,
     "bag",
   );
-  const count = items.reduce((n, item) => n + item.quantity, 0);
+  const count = comboCount(items);
+  const withinOrderLimit = validOrderQuantities(items);
   const open = catalog?.business.status === "open";
   useEffect(() => {
     try {
       const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
       const bag = itemsSchema.safeParse(stored?.items);
-      if (bag.success) setItems(bag.data);
+      if (bag.success) {
+        setItems(bag.data);
+        setBagModifiedAt(
+          bagAgeMinutes(stored?.modifiedAt, Date.now()) !== null
+            ? stored.modifiedAt
+            : null,
+        );
+        if (bag.data.length) {
+          bagReminder.current = setTimeout(() => {
+            bagReminder.current = null;
+            setBagFeedback((value) => value + 1);
+          }, 2_000);
+        }
+      }
       if (
         stored?.comboId &&
         initialCatalog?.combos.some((c) => c.id === stored.comboId)
@@ -286,18 +317,21 @@ export function ComboBuilder({
       /* Storage is optional; a private browser must still be able to order. */
     }
     setRestored(true);
+    return () => {
+      if (bagReminder.current !== null) clearTimeout(bagReminder.current);
+    };
   }, [initialCatalog]);
   useEffect(() => {
     if (restored)
       try {
         localStorage.setItem(
           STORAGE_KEY,
-          JSON.stringify({ items, picks, comboId }),
+          JSON.stringify({ items, picks, comboId, modifiedAt: bagModifiedAt }),
         );
       } catch {
         /* No browser storage permission. */
       }
-  }, [items, picks, comboId, restored]);
+  }, [items, picks, comboId, bagModifiedAt, restored]);
   useEffect(() => {
     let active = true;
     const refresh = async () => {
@@ -329,21 +363,72 @@ export function ComboBuilder({
   const resetDraft = () => {
     setPicks({});
   };
-  const addToBag = () => {
-    if (!completed || !currentItem || !draftQuote.quote || !open || pending)
+  const updateBag = (nextItems: CartItem[], startNewBag = false) => {
+    if (!startNewBag && JSON.stringify(nextItems) === JSON.stringify(items))
       return;
-    if (count >= 50) {
-      setError(t.max);
+    setItems(nextItems);
+    setBagModifiedAt(nextItems.length ? Date.now() : null);
+    clearHandoff();
+  };
+  const cancelBagReminder = () => {
+    if (bagReminder.current !== null) {
+      clearTimeout(bagReminder.current);
+      bagReminder.current = null;
+    }
+  };
+  const canAdd =
+    restored &&
+    completed &&
+    !!currentItem &&
+    !!draftQuote.quote &&
+    open &&
+    !pending;
+  const showOrderLimit = () => {
+    toast.add({
+      id: "storefront-order-limit",
+      type: "info",
+      title: t.orderLimitTitle,
+      description: t.orderLimitDescription,
+      timeout: 8_000,
+    });
+  };
+  const commitAddition = (replace = false) => {
+    if (!canAdd || !currentItem) return;
+    if (!replace && count >= MAX_ORDER_COMBOS) {
+      showOrderLimit();
       return;
     }
-    const nextItems = [...items, currentItem];
-    if (JSON.stringify(nextItems) !== JSON.stringify(items)) clearHandoff();
-    setItems(nextItems);
+    updateBag(replace ? [currentItem] : [...items, currentItem], replace);
     resetDraft();
-    setBagOpen(true);
+    cancelBagReminder();
+    setBagFeedback((value) => value + 1);
+    if (staleBagOpen) {
+      openBagAfterConfirmation.current = true;
+      setStaleBagOpen(false);
+    } else {
+      setBagOpen(true);
+    }
+  };
+  const addToBag = () => {
+    if (!canAdd) return;
+    if (count >= MAX_ORDER_COMBOS) {
+      showOrderLimit();
+      return;
+    }
+    const now = Date.now();
+    if (shouldConfirmBagAddition(count, bagModifiedAt, now)) {
+      setStaleBag({ minutes: bagAgeMinutes(bagModifiedAt, now) });
+      setStaleBagOpen(true);
+      return;
+    }
+    commitAddition();
   };
   const checkout = async () => {
     if (!bagQuote.quote || !open || pending) return;
+    if (!withinOrderLimit) {
+      setError(t.max);
+      return;
+    }
     setPending(true);
     setError("");
     const key = JSON.stringify(items);
@@ -378,9 +463,11 @@ export function ComboBuilder({
         setError(
           result.reason === "contact"
             ? t.errorContact
-            : result.reason === "changed"
-              ? t.priceError
-              : t.errorUnavailable,
+            : result.reason === "limit"
+              ? t.max
+              : result.reason === "changed"
+                ? t.priceError
+                : t.errorUnavailable,
         );
         exportToken.current = null;
         setQuoteRevision((n) => n + 1);
@@ -407,31 +494,6 @@ export function ComboBuilder({
       setPending(false);
     }
   };
-  const hasSelections = Object.values(picks).some(
-    (values) => values.length > 0,
-  );
-  const resetSelection = () => {
-    setPicks({});
-    setError("");
-  };
-  const resetButton = (
-    <Button
-      variant="secondary"
-      size="icon-lg"
-      className="store-reset-icon"
-      aria-label={t.reset}
-      title={t.reset}
-      disabled={!hasSelections || pending}
-      onClick={resetSelection}
-    >
-      <HugeiconsIcon icon={RefreshIcon} aria-hidden="true" />
-    </Button>
-  );
-  const currentSummary =
-    currentItem?.selections.map(
-      (s) =>
-        `${s.quantity} × ${catalog?.products.find((p) => p.id === s.product_id)?.name ?? ""}`,
-    ) ?? [];
   // Previous totals are display-only; actions still require the current quote.
   const draftDisplayCents =
     draftQuote.displayQuote?.total_cents ?? combo?.min_price_cents ?? null;
@@ -464,7 +526,15 @@ export function ComboBuilder({
   return (
     <div className="storefront">
       <div className="store-wrap">
-        <StoreHeader bagCount={count} onBag={() => setBagOpen(true)} />
+        <StoreHeader
+          alignWithContent
+          bagCount={count}
+          bagFeedback={bagFeedback}
+          onBag={() => {
+            cancelBagReminder();
+            setBagOpen(true);
+          }}
+        />
         <main id="main-content" className="store-builder">
           <div className="store-builder-heading">
             <div>
@@ -525,23 +595,16 @@ export function ComboBuilder({
                   disabled={pending}
                   onChange={() => setError("")}
                 />
-                <aside className="store-draft-summary">
-                  <span className="store-eyebrow">{t.summary}</span>
-                  <h2>{combo.name}</h2>
-                  <div className="store-summary-items">
-                    {currentSummary.length ? (
-                      currentSummary.map((name, index) => (
-                        <p key={index}>{name}</p>
-                      ))
-                    ) : (
-                      <p className="store-empty-picks">{t.emptySelection}</p>
-                    )}
-                  </div>
+                <footer className="store-draft-summary" aria-label={t.summary}>
                   <div
                     className="store-summary-total"
                     aria-busy={draftQuote.pending}
                   >
-                    <span>{draftQuote.displayQuote ? t.total : t.from}</span>
+                    <span>
+                      {draftQuote.displayQuote
+                        ? t.total
+                        : `${combo.name} ${t.from}`}
+                    </span>
                     <strong aria-live="polite">
                       {draftDisplayCents != null
                         ? price(draftDisplayCents, locale)
@@ -550,51 +613,26 @@ export function ComboBuilder({
                   </div>
                   <div className="store-draft-actions">
                     <Button
-                      className="store-primary-cta"
-                      disabled={
-                        !completed || !draftQuote.quote || !open || pending
-                      }
+                      ref={addReturnFocus}
+                      size="lg"
+                      className="store-draft-submit"
+                      disabled={!canAdd}
                       onClick={addToBag}
                     >
                       {buttonLabel}
                       <Arrow />
                     </Button>
-                    {resetButton}
                   </div>
-                </aside>
+                </footer>
               </div>
               {(draftQuote.error || error) && !bagOpen && (
                 <Alert variant="destructive">
                   <AlertDescription>{error || t.priceError}</AlertDescription>
                 </Alert>
               )}
-              <div className="store-mobile-bar">
-                <div>
-                  <small>{t.summary}</small>
-                  <strong aria-live="polite" aria-busy={draftQuote.pending}>
-                    {draftDisplayCents != null
-                      ? price(draftDisplayCents, locale)
-                      : t.estimating}
-                  </strong>
-                </div>
-                <div className="store-mobile-actions">
-                  {resetButton}
-                  <Button
-                    className="store-primary-cta"
-                    disabled={
-                      !completed || !draftQuote.quote || !open || pending
-                    }
-                    onClick={addToBag}
-                  >
-                    {buttonLabel}
-                    <Arrow />
-                  </Button>
-                </div>
-              </div>
             </>
           )}
         </main>
-        <StoreFooter catalog={catalog} />
       </div>
       <Drawer
         swipeDirection={isMobile ? "down" : "right"}
@@ -620,7 +658,9 @@ export function ComboBuilder({
                 <HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" />
               </DrawerClose>
             </div>
-            <DrawerDescription>{t.handoffNote}</DrawerDescription>
+            <DrawerDescription className="text-left">
+              {t.handoffNote}
+            </DrawerDescription>
           </DrawerHeader>
           <div className="store-bag-scroll flex-1 scroll-fade overflow-y-auto p-4">
             <div className="store-bag-items">
@@ -632,13 +672,46 @@ export function ComboBuilder({
                 </div>
               ) : (
                 items.map((item, index) => (
-                  <div className="store-bag-item" key={index}>
-                    <div className="store-bag-item-content">
-                      <h3>
+                  <Card size="sm" className="store-bag-item" key={index}>
+                    <CardHeader className="items-center">
+                      <CardTitle role="heading" aria-level={3}>
                         {catalog?.combos.find((c) => c.id === item.combo_id)
                           ?.name ?? t.summary}
                         {item.quantity > 1 ? ` ×${item.quantity}` : ""}
-                      </h3>
+                      </CardTitle>
+                      <CardAction className="store-bag-item-actions row-span-1">
+                        <Button
+                          size="icon-lg"
+                          variant="ghost"
+                          disabled={pending}
+                          aria-label={`${t.editCombo} ${index + 1}`}
+                          title={t.editCombo}
+                          onClick={(event) => {
+                            editReturnFocus.current = event.currentTarget;
+                            setEditing(index);
+                            setEditorOpen(true);
+                          }}
+                        >
+                          <HugeiconsIcon icon={Pen01Icon} aria-hidden="true" />
+                        </Button>
+                        <Button
+                          size="icon-lg"
+                          variant="destructive"
+                          disabled={pending}
+                          aria-label={`${t.removeCombo} ${index + 1}`}
+                          title={t.removeCombo}
+                          onClick={() =>
+                            updateBag(items.filter((_, i) => i !== index))
+                          }
+                        >
+                          <HugeiconsIcon
+                            icon={Delete02Icon}
+                            aria-hidden="true"
+                          />
+                        </Button>
+                      </CardAction>
+                    </CardHeader>
+                    <CardContent className="store-bag-item-content">
                       <ul className="store-bag-products">
                         {item.selections.map((selection) => {
                           const product = catalog?.products.find(
@@ -668,74 +741,20 @@ export function ComboBuilder({
                           );
                         })}
                       </ul>
-                    </div>
-                    <div className="store-bag-item-actions">
-                      <DropdownMenu>
-                        <DropdownMenuTrigger
-                          render={
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              disabled={pending}
-                              aria-label={`${t.comboActions} ${index + 1}`}
-                              onClick={(event) => {
-                                editReturnFocus.current = event.currentTarget;
-                              }}
-                            />
-                          }
-                        >
-                          <HugeiconsIcon
-                            icon={MoreHorizontalIcon}
-                            aria-hidden="true"
-                          />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent
-                          align="end"
-                          className="storefront-menu min-w-44"
-                        >
-                          <DropdownMenuGroup>
-                            <DropdownMenuItem
-                              disabled={pending}
-                              onClick={() => {
-                                setEditing(index);
-                                setEditorOpen(true);
-                              }}
-                            >
-                              <HugeiconsIcon
-                                icon={Edit02Icon}
-                                aria-hidden="true"
-                              />
-                              {t.editCombo}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              variant="destructive"
-                              disabled={pending}
-                              onClick={() => {
-                                setItems((old) =>
-                                  old.filter((_, i) => i !== index),
-                                );
-                                clearHandoff();
-                              }}
-                            >
-                              <HugeiconsIcon
-                                icon={Delete02Icon}
-                                aria-hidden="true"
-                              />
-                              {t.removeCombo}
-                            </DropdownMenuItem>
-                          </DropdownMenuGroup>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                  </div>
+                    </CardContent>
+                  </Card>
                 ))
               )}
             </div>
           </div>
           <DrawerFooter className="store-bag-footer">
-            {(bagQuote.error || error) && (
+            {(bagQuote.error ||
+              error ||
+              (items.length > 0 && !withinOrderLimit)) && (
               <Alert variant="destructive">
-                <AlertDescription>{error || t.priceError}</AlertDescription>
+                <AlertDescription>
+                  {error || (!withinOrderLimit ? t.max : t.priceError)}
+                </AlertDescription>
               </Alert>
             )}
             {items.length > 0 && (
@@ -777,29 +796,50 @@ export function ComboBuilder({
                       : t.estimating}
                   </strong>
                 </div>
-                {handoff ? (
-                  <>
-                    <p className="store-ready-message">{t.handoffReadyNote}</p>
+                {handoff && (
+                  <p className="store-ready-message">{t.handoffReadyNote}</p>
+                )}
+                <div
+                  className="grid grid-cols-[minmax(0,1fr)_3.25rem] items-stretch gap-2"
+                  data-bag-actions
+                >
+                  {handoff ? (
                     <Button
-                      className="store-whatsapp-cta"
+                      className="store-whatsapp-cta min-w-0 whitespace-normal"
                       nativeButton={false}
                       render={<a href={handoff.url} rel="noreferrer" />}
                     >
                       <WhatsAppMark />
-                      {t.openWhats}
+                      <span>{t.openWhats}</span>
                     </Button>
-                  </>
-                ) : (
+                  ) : (
+                    <Button
+                      className="store-whatsapp-cta min-w-0 whitespace-normal"
+                      disabled={
+                        !bagQuote.quote || !open || pending || !withinOrderLimit
+                      }
+                      onClick={checkout}
+                    >
+                      <WhatsAppMark />
+                      <span>{pending ? t.preparing : t.whats}</span>
+                      <Arrow />
+                    </Button>
+                  )}
                   <Button
-                    className="store-whatsapp-cta"
-                    disabled={!bagQuote.quote || !open || pending}
-                    onClick={checkout}
+                    type="button"
+                    variant="outline"
+                    size="icon-lg"
+                    className="h-full min-h-[52px] w-full"
+                    aria-label={t.clearBag}
+                    title={t.clearBag}
+                    disabled={pending}
+                    onClick={() => {
+                      updateBag([]);
+                    }}
                   >
-                    <WhatsAppMark />
-                    {pending ? t.preparing : t.whats}
-                    <Arrow />
+                    <HugeiconsIcon icon={Delete02Icon} aria-hidden="true" />
                   </Button>
-                )}
+                </div>
               </>
             )}
           </DrawerFooter>
@@ -821,12 +861,11 @@ export function ComboBuilder({
                 active={editorOpen}
                 returnFocus={editReturnFocus}
                 onSave={(updated) => {
-                  setItems((old) =>
-                    old.map((item, index) =>
+                  updateBag(
+                    items.map((item, index) =>
                       index === editing ? updated : item,
                     ),
                   );
-                  clearHandoff();
                   setEditorOpen(false);
                 }}
               />
@@ -834,6 +873,67 @@ export function ComboBuilder({
           </Drawer>
         </DrawerContent>
       </Drawer>
+      <Dialog
+        open={staleBagOpen}
+        onOpenChange={setStaleBagOpen}
+        onOpenChangeComplete={(isOpen) => {
+          if (!isOpen && openBagAfterConfirmation.current) {
+            openBagAfterConfirmation.current = false;
+            setBagOpen(true);
+          }
+        }}
+      >
+        <DialogContent
+          className="store-stale-bag"
+          initialFocus={staleBagTitleFocus}
+          finalFocus={() =>
+            openBagAfterConfirmation.current ? false : addReturnFocus.current
+          }
+        >
+          <DialogHeader>
+            <DialogTitle
+              ref={staleBagTitleFocus}
+              tabIndex={-1}
+              className="pr-8"
+            >
+              {t.staleBagTitle}
+            </DialogTitle>
+            <DialogDescription>
+              {(staleBag?.minutes == null
+                ? t.staleBagUnknownNote
+                : t.staleBagNote
+              )
+                .replace("{count}", String(count))
+                .replace("{minutes}", String(staleBag?.minutes ?? ""))}
+            </DialogDescription>
+          </DialogHeader>
+          {(error || count > MAX_ORDER_COMBOS) && (
+            <Alert>
+              <AlertDescription>
+                {count > MAX_ORDER_COMBOS ? t.max : error}
+              </AlertDescription>
+            </Alert>
+          )}
+          <DialogFooter className="flex-col sm:flex-col">
+            <Button
+              disabled={!canAdd || count >= MAX_ORDER_COMBOS}
+              onClick={() => commitAddition()}
+            >
+              {t.keepAndAdd}
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={!canAdd}
+              onClick={() => commitAddition(true)}
+            >
+              {t.replaceAndAdd}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <p className="sr-only" role="status" aria-atomic="true">
+        {restored ? t.bagCountNote.replace("{count}", String(count)) : ""}
+      </p>
     </div>
   );
 }

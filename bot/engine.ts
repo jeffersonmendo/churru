@@ -1,4 +1,7 @@
 import { orderNumber as displayOrderNumber } from "../lib/order-number";
+import { webCartReference } from "../lib/cart-handoff";
+import defaults from "./message-defaults.json";
+import { MAX_ORDER_COMBOS, comboCount, lineQuantityLimit, validOrderQuantities } from "../lib/order-limits";
 import { createHash, randomBytes } from "node:crypto";
 import {
   json,
@@ -21,6 +24,7 @@ import {
   plain,
   readyForArrival,
   selectionTitle,
+  selectionProductName,
   priceSummary,
   businessHours,
   time,
@@ -41,8 +45,8 @@ const active = (order: Order) =>
   ["awaiting_payment", "payment_review", "confirmed"].includes(order.status);
 const payerPrompt =
   "*Indica el titular de la transferencia* 👤\n\nEscribe solo el nombre completo del titular, tal como aparece en Zelle.\n_Ejemplo: Jefferson López._";
-const quantityPrompt =
-  "🔢 Escribe solo el número de combos (1–50).\n_Ejemplo: 2._\nEl total de la bolsa no puede superar 50 combos.\nEscribe *INICIO* para volver sin cambiar la cantidad.";
+const orderLimitMessage = `Puedes pedir hasta ${MAX_ORDER_COMBOS} combos en este pedido.`;
+const orderLimitReachedMessage = `Llegaste al máximo de ${MAX_ORDER_COMBOS} combos en este pedido. Continúa al pago desde el resumen. Si necesitas más, podrás hacer otro pedido por separado después, según disponibilidad.`;
 
 /** Drafts retain chronological runs for undo; completed items use unique lines. */
 const compactSelections = (
@@ -65,14 +69,16 @@ export async function advance(
   snapshot: Snapshot,
   token: string,
 ): Promise<Turn> {
-  // Support the short storefront message while retaining existing references.
-  input = { ...input, text: input.text.trim().replace(/^Continuar\s+([A-Za-z0-9_-]{43,128})$/i, "CHURRU:$1") };
   const expired = Date.parse(snapshot.session.expires_at) <= Date.now();
   const context: Context = expired
     ? {}
     : structuredClone(snapshot.session.context);
   delete (context as Context & { pending?: unknown }).pending;
   let state = expired ? "welcome" : snapshot.session.state;
+  if (state === "selection" && context.prompt) {
+    if (context.prompt.image === posters.drinks) delete context.prompt.image;
+    if (context.prompt.introImage === posters.drinks) delete context.prompt.introImage;
+  }
   const commandKey = (action: string) =>
     `wa:${createHash("sha256").update(input.id).digest("hex")}:${action}`;
   if (snapshot.customer.blocked) {
@@ -194,7 +200,20 @@ export async function advance(
       posters.welcome,
     );
   };
+  const quantityPrompt = () => {
+    const maximum = lineQuantityLimit(context.items ?? [], context.itemIndex ?? -1);
+    const current = context.items?.[context.itemIndex ?? -1]?.quantity ?? 1;
+    if (maximum <= 1 && current === 1)
+      return `Tu pedido ya alcanzó el máximo de ${MAX_ORDER_COMBOS} combos. Esta selección tiene un solo combo, así que no puedes aumentar su cantidad.\nPara liberar espacio, reduce o elimina otro combo.\nPulsa «Cancelar» para volver al resumen.`;
+    if (maximum === 1)
+      return `🔢 Escribe *1* para dejar esta selección en un solo combo sin superar el máximo de ${MAX_ORDER_COMBOS} por pedido.\nPulsa «Cancelar» para volver sin cambiar la cantidad.`;
+    return maximum > 0
+      ? `🔢 Escribe la cantidad de combos para esta selección (1–${maximum}).\n_Ejemplo: ${Math.min(2, maximum)}._\n${orderLimitMessage}\nPulsa «Cancelar» para volver sin cambiar la cantidad.`
+      : `Tu pedido ya alcanzó el máximo de ${MAX_ORDER_COMBOS} combos sin contar esta selección. Reduce o elimina otro combo antes de cambiar esta cantidad.\nPulsa «Cancelar» para volver al resumen.`;
+  };
   const chooseCombo = () => {
+    const adding = !!context.items?.length && context.editingIndex === undefined;
+    const title = adding ? "Agrega otro combo" : "Elige tu combo";
     const available = menu.combos.filter((c) => c.available);
     const options: Option[] = available.map((c) => [
       `combo:${c.id}`,
@@ -210,7 +229,7 @@ export async function advance(
         "welcome",
       );
     return say(
-      `*Elige tu combo* 🛍️\n\n${available
+      `*${title}* 🛍️${adding ? `\nYa tienes ${comboCount(context.items!)} de ${MAX_ORDER_COMBOS} combos en tu pedido.` : ""}\n\n${available
         .map((c) => {
           const contents = c.groups
             .map((g) => {
@@ -242,10 +261,7 @@ export async function advance(
         .join(
           "\n\n",
         )}\n\nPersonaliza tus sabores. El precio final depende de tu selección.`,
-      [
-        ...options,
-        ["cancel_edit", context.items?.length ? "Volver al resumen" : "Inicio"],
-      ],
+      [...options, ...(context.items?.length ? ([["cancel_edit", "Cancelar"]] as Option[]) : [])],
       "combo",
       posters.combo,
     );
@@ -269,14 +285,54 @@ export async function advance(
       p_items: json(context.items),
     });
     const summary = priceSummary(context.quote.items);
+    const count = comboCount(context.items);
+    const valid = validOrderQuantities(context.items);
+    const limitNote = !valid
+      ? `\n\n⚠️ ${orderLimitMessage} Edita tu pedido antes de continuar.`
+      : count === MAX_ORDER_COMBOS
+        ? `\n\n${orderLimitReachedMessage}`
+        : "";
     return say(
-      `*Revisa tu pedido* 🛍️\n\n${summary}\n\n💰 *Total: ${money(context.quote.total_cents)}*\n_Impuestos aplicables incluidos._\n🕒 Recogida estimada: *${time(context.quote.estimated_ready_at, menu.business.timezone)}*\n\n_Los productos se reservan al elegir cómo pagar. La estimación se actualiza cuando el pedido entra a cocina._`,
+      `*Revisa tu pedido* 🛍️\n\n${summary}\n\n🛍️ *Total de combos: ${count}*${limitNote}\n\n💰 *Total: ${money(context.quote.total_cents)}*\n_Impuestos aplicables incluidos._\n🕒 Recogida estimada: *${time(context.quote.estimated_ready_at, menu.business.timezone)}*\n\n_Los productos se reservan al elegir cómo pagar. La estimación se actualiza cuando el pedido entra a cocina._`,
       [
-        ["checkout", "Continuar al pago"],
-        ["add", "Agregar combo"],
+        ...(valid ? ([["checkout", "Continuar al pago"]] as Option[]) : []),
+        ...(valid && count < MAX_ORDER_COMBOS ? ([["add", "Agregar otro combo"]] as Option[]) : []),
         ["edit", "Editar pedido"],
       ],
       "review",
+    );
+  };
+  const itemSummary = (note?: string, confirmation?: "customize" | "remove_item"): Promise<Turn> | Turn => {
+    const index = context.itemIndex ?? -1;
+    const item = context.items?.[index];
+    if (!item) return review();
+    const combo = menu.combos.find((combo) => combo.id === item.combo_id);
+    const contents = compactSelections(item.selections).map((selection) =>
+      `• ${selection.quantity * item.quantity} × ${plain(menu.products.find((product) => product.id === selection.product_id)?.name ?? "Producto")}`,
+    ).join("\n");
+    const maximum = lineQuantityLimit(context.items!, index);
+    const canChangeQuantity = maximum > 0 && (maximum > 1 || item.quantity !== 1);
+    const question = confirmation === "customize"
+      ? "Vas a elegir de nuevo los churros, la bebida y las salsas de este combo. Conservaremos tu selección actual hasta que termines.\n\n¿Quieres comenzar los cambios?"
+      : confirmation === "remove_item"
+        ? item.quantity > 1
+          ? `¿Quieres eliminar estos ${item.quantity} combos de tu pedido?`
+          : "¿Quieres eliminar este combo de tu pedido?"
+        : "¿Qué quieres cambiar?";
+    return say(
+      `${note ? `${note}\n\n` : ""}✏️ *Combo ${index + 1} de tu pedido*\n\n*${item.quantity} × ${plain(combo?.name ?? "Combo")}*\n${contents}\n\n${question}`,
+      confirmation ? [
+        confirmation === "customize"
+          ? ["confirm_customize", "Empezar cambios"]
+          : ["confirm_remove_item", "Sí, eliminar"],
+        ["cancel_edit", "Cancelar"],
+      ] : [
+        ["customize", "Cambiar selección"],
+        ...(canChangeQuantity ? ([["quantity", maximum <= item.quantity ? "Reducir cantidad" : "Cambiar cantidad"]] as Option[]) : []),
+        ["remove_item", "Eliminar combo"],
+        ["cancel_edit", "Cancelar"],
+      ],
+      "item",
     );
   };
   const pick = async (): Promise<Turn> => {
@@ -301,18 +357,25 @@ export async function advance(
     );
     if (!group) {
       draft.selections = compactSelections(draft.selections);
-      if (
-        context.editingIndex !== undefined &&
-        context.items?.[context.editingIndex]
-      )
-        context.items[context.editingIndex] = draft;
-      else context.items = [...(context.items ?? []), draft];
+      const next = [...(context.items ?? [])];
+      if (context.editingIndex !== undefined && next[context.editingIndex])
+        next[context.editingIndex] = draft;
+      else next.push(draft);
+      if (!validOrderQuantities(next))
+        return say(`⚠️ ${orderLimitMessage} No cambiamos tu pedido. Cancela para ajustar las cantidades desde el resumen.`, [["cancel_edit", "Cancelar"]], "selection");
+      context.items = next;
       delete context.draft;
       delete context.editingIndex;
+      delete context.itemIndex;
       return review();
     }
     const selected = draft.selections.filter((s) => s.group_id === group.id);
     const count = selected.reduce((n, s) => n + s.quantity, 0);
+    const productName = (product: Menu["products"][number]) =>
+      selectionProductName(
+        product.name,
+        menu.categories.find((category) => category.id === product.category_id)?.slug,
+      );
     const options: Option[] = group.options.flatMap((option) => {
       const product = menu.products.find(
         (p) => p.id === option.product_id && p.available,
@@ -323,7 +386,7 @@ export async function advance(
           selected.some((s) => s.product_id === product.id))
       )
         return [];
-      const name = plain(product.name);
+      const name = productName(product);
       const price = option.unit_total_cents == null
         ? "Precio por confirmar"
         : money(option.unit_total_cents);
@@ -343,17 +406,14 @@ export async function advance(
             ? "Ya seleccionado"
             : "";
         return [
-          `• ${plain(product.name)} — ${option.unit_total_cents == null ? "Precio por confirmar" : money(option.unit_total_cents)}${status ? ` · *${status}*` : ""}`,
+          `• ${productName(product)} — ${option.unit_total_cents == null ? "Precio por confirmar" : money(option.unit_total_cents)}${status ? ` · *${status}*` : ""}`,
         ];
       })
       .join("\n");
     if (!options.length)
       return say(
-        `😔 *No quedan opciones para este paso.*\nPuedes retroceder para cambiar tu selección o elegir otro combo.\n\n${productDetails}`,
-        [
-          ["add", "Elegir otro combo"],
-          ["back", "Atrás"],
-        ],
+        `😔 *No quedan opciones para este paso.*\nElige otro combo para continuar. Tu bolsa se conserva.\n\n${productDetails}`,
+        [["add", "Elegir otro combo"], ...(context.items?.length ? ([["cancel_edit", "Cancelar"]] as Option[]) : [])],
         "selection",
       );
     const categorySlugs = new Set(
@@ -377,15 +437,19 @@ export async function advance(
     if (group.allow_repeats && group.quantity > 1)
       details.push("Puedes repetir tu opción favorita.");
     details.push(productDetails);
-    const selectedNames = compactSelections(draft.selections).map(
-      (s) =>
-        `_${s.quantity} × ${plain(menu.products.find((p) => p.id === s.product_id)?.name ?? "Producto")}_`,
-    );
-    const itemNumber = context.editingIndex ?? context.items?.length ?? 0;
-    const itemContext =
-      itemNumber > 0 || context.editingIndex !== undefined
-        ? `_Combo ${itemNumber + 1} de tu pedido · ${plain(combo.name)}_\n`
-        : "";
+    const selectedNames = compactSelections(draft.selections).map((selection) => {
+      const product = menu.products.find((p) => p.id === selection.product_id);
+      return `_${selection.quantity} × ${product ? productName(product) : "Producto"}_`;
+    });
+    const itemNumber = comboCount(context.editingIndex !== undefined
+      ? (context.items ?? []).slice(0, context.editingIndex)
+      : context.items ?? []);
+    const itemRange = draft.quantity > 1
+      ? `Combos ${itemNumber + 1}–${itemNumber + draft.quantity}`
+      : `Combo ${itemNumber + 1}`;
+    const itemContext = itemNumber > 0 || context.editingIndex !== undefined
+      ? `_${itemRange} de tu pedido · ${plain(combo.name)}_\n`
+      : "";
     const footer = selectedNames.length
       ? `${itemContext}_Tu selección hasta ahora:_\n${selectedNames.join("\n")}`
       : itemContext.trimEnd() || `_Estás armando: ${plain(combo.name)}._`;
@@ -395,12 +459,9 @@ export async function advance(
         ...details,
         footer,
       ].join("\n\n"),
-      [...options, ["back", "Atrás"]],
+      [...options, ...(context.items?.length && context.editingIndex === undefined ? ([["cancel_edit", "Cancelar"]] as Option[]) : [])],
       "selection",
-      count === 0 &&
-        (category === "churros" ||
-          category === "drinks" ||
-          category === "sauces")
+      count === 0 && (category === "churros" || category === "sauces")
         ? posters[category]
         : undefined,
     );
@@ -471,7 +532,7 @@ export async function advance(
       "Pulsa «Ya realicé el pago» únicamente después de completar la transferencia desde tu aplicación bancaria.";
     return say(
       `*Realiza tu pago con Zelle* 🟣\n\n💰 *Importe: ${money(order.total_cents)}*\n👤 Destinatario: *${plain(instructions.recipient ?? "Consulta al equipo")}*\n📲 Número o correo:\n${(instructions.identifier ?? "Consulta al equipo").trim()}\n${instructions.instructions ? `\n${instructions.instructions}\n` : ""}\n⏳ Reserva hasta las *${time(order.reservation_expires_at, menu.business.timezone)}*.\n\n${safety}${warning && warning !== safety ? `\n${warning}` : ""}\n\n_Pedido #${displayOrderNumber(order.order_number)}_`,
-      [["paid", "Ya realicé el pago"], ...change],
+      [["paid", "Ya realicé el pago"]],
       "payment",
     );
   };
@@ -479,11 +540,8 @@ export async function advance(
     selectOrder(order);
     if (order.arrived_at)
       return say(
-        "✅ *Tu llegada ya está registrada.*\nEspera en tu vehículo mientras el equipo realiza la entrega 🧡",
-        [
-          ["current", "Ver mi pedido"],
-          ["home", "Inicio"],
-        ],
+        defaults.customer_arrived,
+        [],
         "order",
       );
     if (!readyForArrival(order)) return showOrder(order);
@@ -544,7 +602,7 @@ export async function advance(
         ? showOrder(order)
         : welcome();
     }
-    if (state === "vehicle" && context.prompt)
+    if ((state === "vehicle" || state === "quantity") && context.prompt)
       return { state, context, replies: [context.prompt] };
     return {
       state,
@@ -558,7 +616,7 @@ export async function advance(
               : state === "correct_payer"
                 ? payerCorrectionPrompt
                 : state === "quantity"
-                  ? quantityPrompt
+                  ? quantityPrompt()
                   : state === "issue_response"
                     ? (context.prompt?.text ??
                       "Escribe el dato solicitado para continuar.")
@@ -617,7 +675,11 @@ export async function advance(
   if (context.prompt && state === "payer")
     context.prompt.text = `${payerPrompt}${selectedOrder ? `\n\n_Pedido #${displayOrderNumber(selectedOrder.order_number)}_` : ""}`;
   if (context.prompt && state === "correct_payer") context.prompt.text = payerCorrectionPrompt;
-  if (context.prompt && state === "quantity") context.prompt.text = quantityPrompt;
+  if (context.prompt && state === "quantity") {
+    context.prompt.text = quantityPrompt();
+    if (!context.prompt.choices?.some((choice) => choice.value === "cancel_edit"))
+      context.prompt.choices = [{ id: `cancel:${randomBytes(6).toString("hex")}`, value: "cancel_edit", title: "Cancelar" }];
+  }
   if (context.prompt && state === "vehicle" && !configuredVehicleFlowId() && selectedOrder)
     askVehicle("arrival", "vehicle", selectedOrder.order_number);
   if (context.prompt && state === "issue_response" && !context.prompt.vehicleForm && context.issueId) {
@@ -634,7 +696,7 @@ export async function advance(
   if (!input.action) {
     value = context.prompt?.choices?.find(
       (c, index) =>
-        inputText === String(index + 1) || words(c.title) === inputText,
+        (state !== "quantity" && inputText === String(index + 1)) || words(c.title) === inputText,
     )?.value;
     const commands: Record<string, string> = {
       inicio: "home",
@@ -652,6 +714,99 @@ export async function advance(
       "ver opciones": "resume",
     };
     value = commands[inputText] ?? value;
+    if (inputText === "cancelar" && context.editingIndex !== undefined && ["selection", "combo"].includes(state))
+      value = "cancel_edit";
+  }
+  const cartToken = !input.action ? webCartReference(input.text) : null;
+  const isWebReference =
+    !input.action &&
+    (cartToken !== null ||
+      /^CHURRU:/i.test(input.text.trim()) ||
+      /^Referencia:\s*CHURRU:/im.test(input.text));
+  // Sending the web bag explicitly chooses its contents. Never cancel or mutate
+  // an existing order, and never treat this reference as a payer/vehicle answer.
+  if (isWebReference || value === "import_bag") {
+    const reference =
+      cartToken ??
+      (value === "import_bag" ? context.pendingCartToken : undefined);
+    if (!reference)
+      return say(
+        "La referencia del pedido no es válida. Puedes volver a la web o retomar tu bolsa aquí.",
+        [
+          ["bag", "Retomar pedido"],
+          ["home", "Inicio"],
+        ],
+        "welcome",
+      );
+    let claimed: {
+      items?: Item[];
+      needs_revision?: boolean;
+      order_id?: string;
+      order_number?: number;
+    };
+    try {
+      claimed = await rpc("bot_claim_cart", {
+        p_phone: input.phone,
+        p_token: reference,
+      });
+    } catch (error) {
+      if (!(error instanceof RpcError)) throw error;
+      delete context.pendingCartToken;
+      return say(
+        "La referencia venció o no está disponible. Vuelve a la web para continuar con tu bolsa o inicia un pedido aquí.",
+        [
+          ["new", "Nuevo pedido"],
+          ["home", "Inicio"],
+        ],
+        "welcome",
+      );
+    }
+    if (claimed.order_id) {
+      const order = snapshot.orders.find((o) => o.id === claimed.order_id);
+      if (order && (active(order) || recoverablePayment(order))) {
+        selectOrder(order);
+        return showOrder(order);
+      }
+      return say(
+        `Esta referencia ya se utilizó para el pedido #${displayOrderNumber(claimed.order_number ?? 0)}. No se creará otro pedido.`,
+        [
+          ["orders", "Mis pedidos"],
+          ["new", "Nuevo pedido"],
+        ],
+        "welcome",
+      );
+    }
+    if (menu.business.status !== "open") return welcome();
+    context.webCartToken = reference;
+    context.items = claimed.items;
+    context.source = "web";
+    delete context.pendingCartToken;
+    delete context.draft;
+    delete context.editingIndex;
+    delete context.itemIndex;
+    delete context.orderId;
+    delete context.declarationId;
+    delete context.issueId;
+    delete context.quote;
+    if (claimed.needs_revision)
+      return say(
+        "⚠️ *Una opción de tu pedido cambió.*\nConservamos la selección. Edita el combo afectado antes de continuar.",
+        [["edit", "Editar pedido"]],
+        "review",
+      );
+    try {
+      return await review();
+    } catch (error) {
+      if (!(error instanceof RpcError)) throw error;
+      return say(
+        "⚠️ *Tu pedido necesita una revisión.*\nAlgún producto, precio o selección cambió. Conservamos la bolsa para que puedas editarla.",
+        [
+          ["edit", "Editar pedido"],
+          ["new", "Nuevo pedido"],
+        ],
+        "review",
+      );
+    }
   }
   let submittedVehicle: string | null = null;
   if (input.vehicleForm) {
@@ -826,6 +981,12 @@ export async function advance(
   if (value === "home") return welcome();
   // Old saved selectors must not replay order history after this flow changes.
   if (value === "resume" && state === "orders") value = "orders";
+  if (value === "resume" && state === "selection" && context.draft &&
+    context.prompt?.choices?.some((choice) => choice.value === "back" || (context.editingIndex !== undefined && choice.value === "cancel_edit")))
+    return pick();
+  if (value === "resume" && state === "combo" &&
+    context.prompt?.choices?.some((choice) => choice.value === "cancel_edit" && choice.title !== "Cancelar"))
+    return chooseCombo();
   if (value === "resume" && context.prompt)
     return { state, context, replies: [context.prompt] };
   if (value === "more")
@@ -932,7 +1093,12 @@ export async function advance(
   if (value === "policies")
     return say(
       `ℹ️ *Antes de pedir*\n\n*Alérgenos*\n${menu.business.content?.allergen_notice || "Consulta al equipo sobre ingredientes y alérgenos antes de pedir. No podemos garantizar que un producto sea apto sin revisar tu caso."}\n\n*Cancelaciones y reembolsos*\n${menu.business.content?.cancellation_policy || "Consulta al equipo. Cancelar un pedido no significa que se haya emitido un reembolso."}`,
-      [["info", "Volver a información"]],
+      [
+        ...(menu.business.status === "open" && !snapshot.customer.blocked
+          ? ([["new", "Hacer pedido"]] as Option[])
+          : []),
+        ["home", "Inicio"],
+      ],
       "information",
     );
   if (value === "current") {
@@ -994,7 +1160,7 @@ export async function advance(
   if (
     state === "selection" &&
     context.draft &&
-    (value === "back" || value === "cancel_edit")
+    value === "back"
   ) {
     const last = context.draft.selections.at(-1);
     delete context.quote;
@@ -1006,6 +1172,7 @@ export async function advance(
     delete context.draft;
     delete context.editingIndex;
     delete context.itemIndex;
+    delete context.quote;
     return context.items?.length ? review() : welcome();
   }
   if (
@@ -1016,11 +1183,9 @@ export async function advance(
       "bag",
       "replace_bag",
       "replace_repeat",
-      "import_bag",
-    ].includes(value ?? "") ||
-    input.text.startsWith("CHURRU:")
+    ].includes(value ?? "")
   ) {
-    if ((menu.business.status !== "open" && !input.text.startsWith("CHURRU:") && value !== "import_bag") || snapshot.customer.blocked)
+    if (menu.business.status !== "open" || snapshot.customer.blocked)
       return welcome();
     if (value === "repeat" && !snapshot.last_order_items.length)
       return say(
@@ -1031,47 +1196,15 @@ export async function advance(
         ],
         "welcome",
       );
-    if (input.text.startsWith("CHURRU:")) {
-      const match = input.text.match(/^CHURRU:([\w-]{43,128})$/);
-      if (!match)
-        return say(
-          "La referencia del pedido no es válida. Puedes comenzar uno nuevo.",
-          [
-            ["new", "Hacer pedido"],
-            ["home", "Inicio"],
-          ],
-          "welcome",
-        );
-      try {
-        const existing = await rpc<{ order_id?: string; order_number?: number }>("bot_claim_cart", { p_phone: input.phone, p_token: match[1] });
-        if (existing.order_id) {
-          const order = snapshot.orders.find((o) => o.id === existing.order_id);
-          if (order && (active(order) || recoverablePayment(order))) { selectOrder(order); return showOrder(order); }
-          return say(`Esta referencia ya se utilizó para el pedido #${displayOrderNumber(existing.order_number ?? 0)}. No se creará otro pedido.`, [["orders", "Mis pedidos"], ["new", "Nuevo pedido"]], "welcome");
-        }
-      } catch (error) {
-        if (!(error instanceof RpcError)) throw error;
-        delete context.pendingCartToken;
-        return say("La referencia venció o no está disponible. Vuelve a la web para continuar con tu bolsa o inicia un pedido aquí.", [["new", "Nuevo pedido"], ["home", "Inicio"]], "welcome");
-      }
-      if (menu.business.status !== "open") return welcome();
-      context.pendingCartToken = match[1];
-    }
     if (
-      (value === "new" ||
-        value === "repeat" ||
-        input.text.startsWith("CHURRU:")) &&
+      (value === "new" || value === "repeat") &&
       (context.items?.length || context.draft)
     )
       return say(
         "🛍️ *Tienes un pedido sin terminar.*\n¿Quieres conservarlo o reemplazar su contenido?\n_Esto no cancela pedidos que ya hayas confirmado._",
         [
           [
-            value === "repeat"
-              ? "replace_repeat"
-              : input.text.startsWith("CHURRU:")
-                ? "import_bag"
-                : "replace_bag",
+            value === "repeat" ? "replace_repeat" : "replace_bag",
             "Reemplazar bolsa",
           ],
           ["bag", "Conservar pedido"],
@@ -1088,36 +1221,16 @@ export async function advance(
       delete context.declarationId;
     }
     if (
-      (context.items?.reduce((n, item) => n + item.quantity, 0) ?? 0) >= 50 &&
+      comboCount(context.items ?? []) >= MAX_ORDER_COMBOS &&
       value === "add"
     )
-      return review();
+      return say(orderLimitReachedMessage, [["bag", "Revisar pedido"], ["edit", "Editar pedido"]], "review");
+    if (value === "add") {
+      delete context.draft;
+      delete context.editingIndex;
+      delete context.itemIndex;
+    }
     try {
-      if (input.text.startsWith("CHURRU:") || value === "import_bag") {
-        if (!context.pendingCartToken) return welcome();
-        const claimed = await rpc<{ items: Item[]; needs_revision: boolean; order_id?: string; order_number?: number }>(
-          "bot_claim_cart",
-          { p_phone: input.phone, p_token: context.pendingCartToken },
-        );
-        if (claimed.order_id) {
-          const order = snapshot.orders.find((o) => o.id === claimed.order_id);
-          if (order) { selectOrder(order); return showOrder(order); }
-          return say("Esta referencia ya tiene un pedido. Consulta tus pedidos para continuar.", [["orders", "Mis pedidos"]], "welcome");
-        }
-        context.webCartToken = context.pendingCartToken;
-        delete context.pendingCartToken;
-        delete context.draft;
-        delete context.editingIndex;
-        context.items = claimed.items;
-        context.source = "web";
-        if (claimed.needs_revision)
-          return say(
-            "⚠️ *Una opción de tu pedido cambió.*\nConservamos la selección. Edita el combo afectado antes de continuar.",
-            [["edit", "Editar pedido"]],
-            "review",
-          );
-        return await review();
-      }
       if (value === "repeat" || value === "replace_repeat") {
         context.items = structuredClone(snapshot.last_order_items);
         context.source = "whatsapp";
@@ -1204,20 +1317,17 @@ export async function advance(
       "edit",
     );
   if (state === "edit" && value?.startsWith("item:")) {
-    context.itemIndex = Number(value.slice(5));
-    return say(
-      "✏️ *¿Qué quieres cambiar?*",
-      [
-        ["customize", "Cambiar selección"],
-        ["quantity", "Cambiar cantidad"],
-        ["remove_item", "Eliminar combo"],
-      ],
-      "item",
-    );
+    const index = Number(value.slice(5));
+    const item = context.items?.[index];
+    if (!Number.isInteger(index) || index < 0 || !item) return review();
+    context.itemIndex = index;
+    return itemSummary();
   }
+  if (state === "item" && (value === "customize" || value === "remove_item"))
+    return itemSummary(undefined, value);
   if (
     state === "item" &&
-    value === "customize" &&
+    value === "confirm_customize" &&
     context.itemIndex !== undefined &&
     context.items?.[context.itemIndex]
   ) {
@@ -1230,12 +1340,18 @@ export async function advance(
     };
     return pick();
   }
-  if (state === "item" && value === "quantity")
+  if (state === "item" && value === "quantity") {
+    const current = context.items?.[context.itemIndex ?? -1];
+    if (!current) return review();
+    const maximum = lineQuantityLimit(context.items!, context.itemIndex!);
+    if (maximum === 0 || (maximum === 1 && current.quantity === 1))
+      return itemSummary(`Tu pedido ya alcanzó el máximo de ${MAX_ORDER_COMBOS} combos. Para aumentar esta cantidad, primero reduce o elimina otro combo.`);
     return say(
-      quantityPrompt,
-      [],
+      quantityPrompt(),
+      [["cancel_edit", "Cancelar"]],
       "quantity",
     );
+  }
   if (
     state === "quantity" &&
     !input.action &&
@@ -1244,25 +1360,20 @@ export async function advance(
     context.items?.[context.itemIndex]
   ) {
     const quantity = Number(input.text.trim());
-    const other = context.items.reduce(
-      (n, item, i) => n + (i === context.itemIndex ? 0 : item.quantity),
-      0,
-    );
-    if (
-      !/^\d+$/.test(input.text.trim()) ||
-      !Number.isInteger(quantity) ||
-      quantity < 1 ||
-      quantity + other > 50
-    )
-      return say(
-        `Escribe solo un número entero entre *1 y ${50 - other}*.\n_Ejemplo: ${Math.min(2, 50 - other)}._`,
-        [],
-        "quantity",
-      );
+    const maximum = lineQuantityLimit(context.items, context.itemIndex);
+    const current = context.items[context.itemIndex];
+    if (maximum === 0 || (maximum === 1 && current.quantity === 1))
+      return itemSummary(`Tu pedido ya alcanzó el máximo de ${MAX_ORDER_COMBOS} combos. No cambiamos la cantidad. Para aumentarla, primero reduce o elimina otro combo.`);
+    if (!/^\d+$/.test(input.text.trim()) || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > maximum) {
+      const reason = /^\d+$/.test(input.text.trim()) && Number.isSafeInteger(quantity) && quantity > maximum
+        ? `Con esa cantidad, tu pedido tendría ${comboCount(context.items) - current.quantity + quantity} combos y el máximo es ${MAX_ORDER_COMBOS}. No cambiamos tu pedido.`
+        : "La cantidad debe ser un número entero mayor que cero. Para quitar este combo, pulsa «Cancelar» y elige «Eliminar combo».";
+      return say(`${reason}\n\n${quantityPrompt()}`, [["cancel_edit", "Cancelar"]], "quantity");
+    }
     context.items[context.itemIndex].quantity = quantity;
     return review();
   }
-  if (state === "item" && value === "remove_item") {
+  if (state === "item" && value === "confirm_remove_item") {
     const index = context.itemIndex;
     if (index !== undefined && Number.isInteger(index) && index >= 0)
       context.items?.splice(index, 1);
@@ -1270,6 +1381,7 @@ export async function advance(
     return review();
   }
   if (state === "review" && value === "checkout") {
+    if (!validOrderQuantities(context.items ?? [])) return review();
     if (menu.business.status !== "open" || snapshot.customer.blocked)
       return welcome();
     await rpc("bot_record_funnel_event", {
@@ -1280,12 +1392,9 @@ export async function advance(
     });
     return say(
       `*Elige cómo pagar* 💳\n\n${menu.payment_methods.includes("zelle") ? "🟣 *Te recomendamos Zelle.* Verificamos la transferencia antes de enviar tu pedido a cocina.\n" : ""}${menu.payment_methods.includes("cash") ? "💵 Efectivo: pagas al recoger.\n" : ""}\n_Al elegir se reservan los productos por un tiempo limitado._\n\n💰 *Total de tu pedido: ${money(context.quote!.total_cents)}*`,
-      [
-        ...[...menu.payment_methods]
-          .sort((a, b) => Number(b === "zelle") - Number(a === "zelle"))
-          .map((m) => [`method:${m}`, label(m)] as Option),
-        ["bag", "Volver al resumen"],
-      ],
+      [...menu.payment_methods]
+        .sort((a, b) => Number(b === "zelle") - Number(a === "zelle"))
+        .map((method) => [`method:${method}`, label(method)] as Option),
       "method",
       menu.payment_methods.includes("zelle") &&
         menu.payment_methods.includes("cash")
@@ -1305,6 +1414,7 @@ export async function advance(
         [["bag", "Revisar pedido"]],
         "welcome",
       );
+    if (!validOrderQuantities(context.items)) return review();
     const orderArgs = {
       p_key: key("order"),
       p_phone: input.phone,
@@ -1361,11 +1471,9 @@ export async function advance(
       p_phone: input.phone,
       p_order: order.id,
     });
-    return say(
-      `💵 *Confirmaste el pedido #${displayOrderNumber(order.order_number)}.*\nPagarás *${money(order.total_cents)}* en efectivo al recoger.\nTe enviaremos el aviso de entrada a la cola con el botón para seguir tu pedido.`,
-      [["orders", "Consultar estado"]],
-      "order",
-    );
+    // The confirmed outbox notice owns acknowledgement; do not send it twice.
+    delete context.prompt;
+    return { state: "order", context, replies: [] };
   }
   if (
     order &&
@@ -1422,10 +1530,7 @@ export async function advance(
     context.declarationId = declaration.declaration_id;
     return say(
       `🔎 *Estamos revisando tu transferencia*\n\nPedido *#${displayOrderNumber(order.order_number)}*\nTitular: *${plain(payer)}*\n\n${declaration.late ? "El pago fue declarado después del vencimiento. El equipo debe revisar el ingreso y la disponibilidad antes de aceptar el pedido." : "El equipo verificará el ingreso en el banco antes de enviar tu pedido a cocina."}\n\n*NO vuelvas a transferir.*`,
-      [
-        ["correct", "Corregir titular"],
-        ["orders", "Consultar estado"],
-      ],
+      [["correct", "Corregir titular"]],
       "order",
     );
   }
@@ -1485,11 +1590,8 @@ export async function advance(
       p_vehicle: vehicle,
     });
     return say(
-      "✅ *Registramos tu llegada.*\nEspera en tu vehículo mientras el equipo realiza la entrega 🧡",
-      [
-        ["current", "Ver mi pedido"],
-        ["home", "Inicio"],
-      ],
+      defaults.customer_arrived,
+      [],
       "order",
     );
   }

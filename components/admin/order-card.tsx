@@ -9,7 +9,6 @@ import { number, record, text, type Row } from "@/lib/admin/format";
 import { orderNumber } from "@/lib/order-number";
 import { statusTone } from "@/lib/admin/status";
 import {
-  orderCardComponents,
   orderCardPresentation,
   serviceIssueFocus,
   pendingDeclarations,
@@ -23,7 +22,7 @@ import {
   CardContent,
 } from "@/components/ui/card";
 import { Alert, AlertTitle } from "@/components/ui/alert";
-import { ProductThumbnail } from "./product-thumbnail";
+import { OrderContents } from "./order-contents";
 
 export function OrderStageTime({ order }: { order: Row }) {
   const t = useTranslations("App");
@@ -128,25 +127,7 @@ export function OrderCard({
               )}
             </div>
           )}
-          {view.products && (
-            <ul className="flex flex-col gap-2" aria-label={t("orderContents")}>
-              {orderCardComponents(o).map((c) => (
-                <li
-                  key={text(c.id)}
-                  className="flex items-center gap-3"
-                  data-product-category={text(c.category ?? c.category_slug)}
-                >
-                  <ProductThumbnail
-                    product={{ ...c, name: c.name ?? c.product_name }}
-                  />
-                  <span className="min-w-0 flex-1 break-words text-sm">
-                    {text(c.name ?? c.product_name)}
-                  </span>
-                  <Badge variant="outline">×{number(c.quantity)}</Badge>
-                </li>
-              ))}
-            </ul>
-          )}
+          {view.products && <OrderContents order={o} />}
           {view.lane === "ready" && !kitchenOnly && (
             <>
               {o.vehicle_description && (

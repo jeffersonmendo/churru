@@ -39,18 +39,58 @@ export function reportableIssueKinds(order: Row) {
   return kinds;
 }
 
-/** Hide consumables here, never from stock accounting or historical components. */
+/** Sum repeated products in the supplied display scope, never historical or stock rows. */
 export function orderCardComponents(order: Row) {
+  const products = new Map<string, Row>();
+  const components: Row[] = [];
+  for (const component of rows(order.components)) {
+    if ((component.category ?? component.category_slug) === "packaging")
+      continue;
+    const productId = text(component.product_id, "");
+    const existing = productId ? products.get(productId) : undefined;
+    if (existing) {
+      existing.quantity =
+        number(existing.quantity) + number(component.quantity);
+    } else {
+      const summary = { ...component };
+      components.push(summary);
+      if (productId) products.set(productId, summary);
+    }
+  }
   const rank = (component: Row) => {
     const category = text(component.category ?? component.category_slug);
     return ["churros", "drinks", "sauces"].indexOf(category);
   };
-  return rows(order.components)
-    .filter(
-      (component) =>
-        (component.category ?? component.category_slug) !== "packaging",
-    )
-    .sort((a, b) => (rank(a) < 0 ? 3 : rank(a)) - (rank(b) < 0 ? 3 : rank(b)));
+  return components.sort(
+    (a, b) => (rank(a) < 0 ? 3 : rank(a)) - (rank(b) < 0 ? 3 : rank(b)),
+  );
+}
+
+/** Each physical combo gets its own block, even when its choices match another. */
+export function orderComboGroups(order: Row) {
+  return rows(order.items).flatMap((item, index) => {
+    const quantity = number(item.quantity);
+    if (!Number.isInteger(quantity) || quantity <= 0) return [];
+    const itemId = text(item.id, String(index));
+    const linked = rows(order.components).filter(
+      (component) => component.order_item_id === item.id && item.id != null,
+    );
+    const components = orderCardComponents({
+      components: linked.length
+        ? linked.map((component) => ({
+            ...component,
+            quantity: number(component.quantity) / quantity,
+          }))
+        : rows(item.selections),
+    });
+    return Array.from({ length: quantity }, (_, unit) => ({
+      id: `${itemId}:${unit}`,
+      name: text(item.combo_name ?? item.name),
+      quantity: 1,
+      unitPriceCents: number(item.unit_price_cents),
+      components,
+    }));
+  });
 }
 
 /** One derived focus and one operational action, not a second workflow state. */

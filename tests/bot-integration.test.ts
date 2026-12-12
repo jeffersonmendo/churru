@@ -6,8 +6,10 @@ import { readFileSync, readdirSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { processMessage } from "../bot/service";
+import { webCartMessage } from "../lib/cart-handoff";
 import { deliverAfterPoster, sendConversationReply } from "../bot/conversation-delivery";
 import { posters } from "../bot/posters";
+import defaults from "../bot/message-defaults.json";
 import type { VehicleSubmission } from "../bot/vehicle-flow";
 import { deliverNotifications } from "../bot/notifications";
 import { createNotificationDispatcher } from "../bot/notification-dispatcher";
@@ -296,7 +298,7 @@ test("real stock shortages remain visible but unselectable in every product sele
     for (const [id, name, selections] of [
       [
         churro,
-        "Churro de jamón con queso",
+        "Jamón con queso",
         [
           "20000000-0000-0000-0000-000000000001",
           "20000000-0000-0000-0000-000000000001",
@@ -336,13 +338,14 @@ test("real stock shortages remain visible but unselectable in every product sele
   }
 });
 
-test("real JSONB sessions release drink options once after poster delivery and resume without another poster", async () => {
+test("real JSONB sessions send drink options directly without a poster receipt", async () => {
   const phone = "+15550000870";
   await send(phone, "PEDIDO");
   await choice(phone, "combo:");
   await choice(phone, "product:20000000-0000-0000-0000-000000000001");
   const [reply] = await choice(phone, "product:20000000-0000-0000-0000-000000000001");
-  assert.equal(reply.introImage, posters.drinks);
+  assert.equal(reply.image, undefined);
+  assert.equal(reply.introImage, undefined);
   const sent: Reply[] = [];
   let callbackData = "";
   const sender = async (_phone: string, actual: Reply, _deadline: number, callback?: string) => {
@@ -352,19 +355,15 @@ test("real JSONB sessions release drink options once after poster delivery and r
   };
   await sendConversationReply(sender, phone, reply, Date.now() + 10000);
   assert.equal(sent.length, 1);
-  assert.equal(sent[0].text, "");
-  assert.equal(sent[0].image, posters.drinks);
+  assert.deepEqual(sent[0], reply);
+  assert.ok(sent[0].choices?.length);
+  assert.equal(callbackData, "");
   const draft = (await snapshot(phone)).session.context.draft;
   await deliverAfterPoster(backend, sender, { phone, callbackData });
-  assert.equal(sent.length, 2);
-  assert.equal(sent[1].text, reply.text);
-  assert.deepEqual(sent[1].choices, reply.choices);
-  assert.equal(sent[1].introImage, undefined);
+  assert.equal(sent.length, 1);
   assert.deepEqual((await snapshot(phone)).session.context.draft, draft);
-  await deliverAfterPoster(backend, sender, { phone, callbackData });
-  assert.equal(sent.length, 2);
   const [resumed] = await send(phone, "CONTINUAR");
-  assert.deepEqual(resumed, sent[1]);
+  assert.deepEqual(resumed, reply);
 });
 
 test("real quote includes idle-kitchen preparation, scales with cart size and keeps prices/cost privacy", async () => {
@@ -1332,7 +1331,7 @@ test("worker suppresses all automated notifications while blocked and skips feed
   );
 });
 
-test("step-back preserves chronological choices and produces a valid compact cart for real RPC checkout", async () => {
+test("a legacy step-back callback preserves chronological choices and produces a valid compact cart for real RPC checkout", async () => {
   const phone = "+15550000809";
   const group = "40000000-0000-0000-0000-000000000001";
   const cheese = "20000000-0000-0000-0000-000000000001";
@@ -1346,7 +1345,18 @@ test("step-back preserves chronological choices and produces a valid compact car
     await choice(phone, "combo:");
     for (const id of [cheese, ham, cheese])
       await choice(phone, `product:${id}`);
-    await choice(phone, "back");
+    const legacy = await snapshot(phone);
+    assert.ok(legacy.session.context.prompt?.choices?.every((choice) => choice.value !== "back"));
+    const back = { id: `legacy:${randomUUID()}`, value: "back", title: "Atrás" };
+    legacy.session.context.prompt!.choices!.push(back);
+    await backend.rpc("bot_save_session", {
+      p_phone: phone,
+      p_expected_version: legacy.session.version,
+      p_state: legacy.session.state,
+      p_context: json(legacy.session.context),
+      p_human_requested: false,
+    });
+    await processMessage(backend, message(phone, back.id, true));
     assert.deepEqual(
       (await snapshot(phone)).session.context.draft!.selections,
       [
@@ -1387,4 +1397,248 @@ test("step-back preserves chronological choices and produces a valid compact car
       `update churru_private.combo_groups set quantity=2 where id=${literal(group)};`,
     );
   }
+});
+
+test("a web bag replaces the chat draft directly, without changing a confirmed order or reserving before payment", async () => {
+  const phone = "+15550000753";
+  const confirmed = await build(phone, "cash");
+  await choice(phone, "cash_confirm");
+  await send(phone, "PEDIDO");
+  await choice(phone, "combo:");
+  await choice(phone, "product:");
+  assert.ok((await snapshot(phone)).session.context.draft);
+  const stock = () => sql("select jsonb_agg(to_jsonb(s) order by product_id) from churru_private.stock s;");
+  const before = stock();
+  const token = randomBytes(32).toString("base64url");
+  const items = cartItems(2);
+  await backend.rpc("create_cart", { p_token: token, p_items: json(items) });
+  const [review] = await send(phone, webCartMessage(token));
+  assert.match(review.text, /^\*Revisa tu pedido\*/);
+  assert.doesNotMatch(review.text, /conservarlo|reemplazar|sin terminar/);
+  let current = await snapshot(phone);
+  assert.equal(current.session.state, "review");
+  assert.deepEqual(current.session.context.items, items);
+  assert.equal(current.session.context.draft, undefined);
+  assert.equal(current.session.context.orderId, undefined);
+  assert.equal(current.session.context.webCartToken, token);
+  assert.equal(current.orders.length, 1);
+  assert.equal(current.orders.find((o) => o.id === confirmed.id)?.status, "confirmed");
+  assert.equal(stock(), before, "Import and review never reserve extra stock");
+  await choice(phone, "checkout");
+  assert.equal((await snapshot(phone)).session.state, "method");
+  assert.equal(stock(), before);
+  await choice(phone, "method:zelle");
+  current = await snapshot(phone);
+  assert.equal(current.orders.length, 2);
+  assert.equal(current.orders.find((o) => o.id === confirmed.id)?.status, "confirmed");
+  const created = current.orders.find((o) => o.id !== confirmed.id)!;
+  assert.equal(created.status, "awaiting_payment");
+  assert.equal(created.total_cents, 3000);
+  assert.equal(sql(`select source from churru_private.orders where id=${literal(created.id)};`), "web");
+  assert.equal(sql(`select count(*) from churru_private.payment_receipts where order_id=${literal(created.id)};`), "0");
+});
+
+test("payment verification records the receipt but sends no separate payment-verified notification", async () => {
+  const phone = "+15550000754";
+  const order = await build(phone, "cash");
+  await choice(phone, "cash_confirm");
+  const confirmations = await flushNotifications();
+  assert.ok(confirmations.some((notice) => notice.phone === phone && /está confirmado/.test(notice.reply.text)), "Kitchen acceptance is still notified");
+  staffRpc("admin_record_payment", {
+    p_key: randomUUID(),
+    p_order: order.id,
+    p_amount_cents: order.total_cents,
+  });
+  assert.equal((await snapshot(phone)).orders[0].payment_status, "paid");
+  assert.equal(sql(`select count(*) from churru_private.payment_receipts where order_id=${literal(order.id)};`), "1");
+  assert.equal(sql(`select count(*) from churru_private.order_events where order_id=${literal(order.id)} and event_type='payment_verified';`), "1", "The financial event remains in the timeline");
+  const sent = await flushNotifications();
+  assert.ok(!sent.some((notice) => notice.phone === phone), "No separate payment-verified message is sent");
+  assert.equal(sql(`select ob.status from churru_private.notification_outbox ob join churru_private.order_events e on e.id=ob.event_id where ob.order_id=${literal(order.id)} and e.event_type='payment_verified';`), "skipped");
+  assert.equal(sql("select enabled from churru_private.message_templates where event_type='payment_verified';"), "f");
+});
+
+test("cash confirmation is silent and ready sends only the arrival action", async () => {
+  const phone = "+15550000755";
+  const order = await build(phone, "cash");
+  assert.deepEqual(await choice(phone, "cash_confirm"), []);
+  const current = await snapshot(phone);
+  assert.equal(current.orders[0].status, "confirmed");
+  assert.equal(current.orders[0].kitchen_status, "queued");
+  assert.equal(current.session.state, "order");
+  assert.equal(current.session.context.prompt, undefined);
+  const confirmations = (await flushNotifications()).filter((notice) => notice.phone === phone);
+  assert.equal(confirmations.length, 1);
+  assert.match(confirmations[0].reply.text, /está confirmado/);
+  for (const stage of ["preparing", "packing", "ready"])
+    staffRpc("admin_advance_order", { p_key: randomUUID(), p_order: order.id, p_target: stage });
+  const notices = (await flushNotifications()).filter((notice) => notice.phone === phone);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].reply.text, /listo para recoger/);
+  assert.equal(notices[0].reply.image, posters.pickup);
+  assert.equal(notices[0].reply.urlButton, undefined);
+  assert.deepEqual(notices[0].reply.choices?.map((choice) => choice.title), ["Ya llegué"]);
+  await processMessage(backend, message(phone, `arrive:${order.id}`, true));
+  const [arrival] = await submitVehicle(phone, { color: "blue", brand: "toyota", model: "Corolla" });
+  assert.equal(arrival.text, defaults.customer_arrived);
+  assert.doesNotMatch(arrival.text, /Por tu seguridad|para ubicar/);
+  assert.equal(arrival.choices, undefined);
+  assert.ok((await snapshot(phone)).orders[0].arrived_at);
+  staffRpc("admin_record_payment", { p_key: randomUUID(), p_order: order.id, p_amount_cents: order.total_cents });
+  staffRpc("admin_advance_order", { p_key: randomUUID(), p_order: order.id, p_target: "delivered" });
+  const deliveries = (await flushNotifications()).filter((notice) => notice.phone === phone);
+  assert.equal(deliveries.length, 1);
+  assert.match(deliveries[0].reply.text, /¡Que disfrutes tus churros!/);
+  assert.doesNotMatch(deliveries[0].reply.text, /Entregamos tu pedido/);
+  assert.equal(deliveries[0].reply.image, posters.thanks);
+  assert.equal(deliveries[0].reply.urlButton, undefined);
+});
+
+test("compact selectors keep product IDs and receipts intact without Inicio or Atrás buttons", async () => {
+  const phone = "+15550000756";
+  const before = sql("select sum(reserved) from churru_private.stock;");
+  const [combos] = await send(phone, "PEDIDO");
+  assert.deepEqual(combos.choices?.map((choice) => choice.title), ["Combo Churru"]);
+  const [churros] = await choice(phone, "combo:");
+  assert.deepEqual(churros.choices?.map((choice) => choice.title), ["Queso", "Jamón con queso", "Bocadillo con queso"]);
+  assert.doesNotMatch(churros.text, /Churro de/);
+  for (const product of [
+    "20000000-0000-0000-0000-000000000001",
+    "20000000-0000-0000-0000-000000000002",
+    "20000000-0000-0000-0000-000000000004",
+    "20000000-0000-0000-0000-000000000099",
+    "20000000-0000-0000-0000-000000000099",
+  ]) {
+    assert.ok((await snapshot(phone)).session.context.prompt?.choices?.every((choice) => !["back", "cancel_edit"].includes(choice.value)));
+    await choice(phone, `product:${product}`);
+  }
+  const current = await snapshot(phone);
+  assert.equal(current.session.state, "review");
+  assert.match(current.session.context.prompt!.text, /Churro de queso/);
+  assert.match(current.session.context.prompt!.text, /Churro de jamón con queso/);
+  assert.equal(current.orders.length, 0);
+  assert.equal(sql("select sum(reserved) from churru_private.stock;"), before);
+});
+
+test("five total combos include quantities, additions and edits, and cancellation preserves the bag", async () => {
+  const phone = "+15550000757";
+  const picks = [
+    "20000000-0000-0000-0000-000000000001",
+    "20000000-0000-0000-0000-000000000001",
+    "20000000-0000-0000-0000-000000000004",
+    "20000000-0000-0000-0000-000000000099",
+    "20000000-0000-0000-0000-000000000099",
+  ];
+  const fill = async () => { for (const product of picks) await choice(phone, `product:${product}`); };
+  const stock = sql("select sum(reserved) from churru_private.stock;");
+  await send(phone, "PEDIDO");
+  await choice(phone, "combo:");
+  await fill();
+  await choice(phone, "edit");
+  let [preview] = await choice(phone, "item:0");
+  assert.match(preview.text, /1 × Combo Churru/);
+  await choice(phone, "quantity");
+  await send(phone, "4");
+  let [adding] = await choice(phone, "add");
+  assert.match(adding.text, /Agrega otro combo/);
+  assert.match(adding.text, /4 de 5 combos/);
+  await choice(phone, "cancel_edit");
+  assert.equal((await snapshot(phone)).session.context.items![0].quantity, 4);
+  [adding] = await choice(phone, "add");
+  await choice(phone, "combo:");
+  await fill();
+  let current = await snapshot(phone);
+  assert.equal(current.session.context.items!.reduce((sum, item) => sum + item.quantity, 0), 5);
+  assert.equal(current.session.context.items!.length, 2);
+  assert.ok(current.session.context.prompt?.choices?.every((choice) => choice.value !== "add"));
+  const original = structuredClone(current.session.context.items);
+  await choice(phone, "edit");
+  [preview] = await choice(phone, "item:1");
+  assert.ok(preview.choices?.every((choice) => choice.value !== "quantity"), "A single combo cannot change quantity at the cap");
+  await choice(phone, "cancel_edit");
+  await choice(phone, "edit");
+  [preview] = await choice(phone, "item:0");
+  assert.match(preview.text, /4 × Combo Churru/);
+  assert.ok(preview.choices?.some((choice) => choice.title === "Reducir cantidad"));
+  [preview] = await choice(phone, "customize");
+  assert.deepEqual(preview.choices?.map((choice) => choice.title), ["Empezar cambios", "Cancelar"]);
+  assert.deepEqual((await snapshot(phone)).session.context.items, original);
+  assert.equal((await snapshot(phone)).session.context.draft, undefined);
+  await choice(phone, "cancel_edit");
+  await choice(phone, "edit");
+  await choice(phone, "item:0");
+  await choice(phone, "customize");
+  await choice(phone, "confirm_customize");
+  await choice(phone, `product:${picks[0]}`);
+  assert.ok((await snapshot(phone)).session.context.prompt?.choices?.every((choice) => choice.value !== "cancel_edit"));
+  await send(phone, "CANCELAR");
+  assert.deepEqual((await snapshot(phone)).session.context.items, original);
+  await choice(phone, "edit");
+  await choice(phone, "item:0");
+  const [quantity] = await choice(phone, "quantity");
+  assert.match(quantity.text, /1–4/);
+  const [overLimit] = await send(phone, "5");
+  assert.match(overLimit.text, /tendría 6 combos y el máximo es 5/);
+  assert.deepEqual((await snapshot(phone)).session.context.items, original);
+  await choice(phone, "cancel_edit");
+  assert.deepEqual((await snapshot(phone)).session.context.items, original);
+  await choice(phone, "edit");
+  await choice(phone, "item:0");
+  await choice(phone, "quantity");
+  await send(phone, "3");
+  current = await snapshot(phone);
+  assert.equal(current.session.context.items!.reduce((sum, item) => sum + item.quantity, 0), 4);
+  assert.equal(current.session.context.items!.length, 2);
+  assert.equal(current.orders.length, 0);
+  const beforeRemoval = structuredClone(current.session.context.items);
+  await choice(phone, "edit");
+  await choice(phone, "item:0");
+  [preview] = await choice(phone, "remove_item");
+  assert.match(preview.text, /eliminar estos 3 combos/);
+  assert.deepEqual(preview.choices?.map((choice) => choice.title), ["Sí, eliminar", "Cancelar"]);
+  assert.deepEqual((await snapshot(phone)).session.context.items, beforeRemoval);
+  await choice(phone, "cancel_edit");
+  assert.deepEqual((await snapshot(phone)).session.context.items, beforeRemoval);
+  assert.equal(sql("select sum(reserved) from churru_private.stock;"), stock);
+  await choice(phone, "checkout");
+  await choice(phone, "method:cash");
+  const order = (await snapshot(phone)).orders[0];
+  assert.equal(sql(`select sum(quantity) from churru_private.order_items where order_id=${literal(order.id)};`), "4");
+});
+
+test("customer checkout enforces five total units in the database while manual orders retain their allowance", async () => {
+  const phone = "+15550000758";
+  await send(phone, "hola");
+  const reserve = () => sql("select sum(reserved) from churru_private.stock;");
+  const before = reserve();
+  for (const items of [cartItems(6), [...cartItems(4), ...cartItems(2)]]) {
+    const quote = await backend.rpc("quote_cart", { p_items: json(items) }) as { fingerprint: string };
+    for (const source of ["whatsapp", "web"])
+      await assert.rejects(backend.rpc("bot_create_order", {
+        p_key: randomUUID(), p_phone: phone, p_items: json(items), p_quote_fingerprint: quote.fingerprint,
+        p_payment_method: "cash", p_tracking_token: randomBytes(32).toString("base64url"), p_source: source,
+      }), /Customer order exceeds 5 combos/);
+    const token = randomBytes(32).toString("base64url");
+    await backend.rpc("create_cart", { p_token: token, p_items: json(items) });
+    await backend.rpc("bot_claim_cart", { p_phone: phone, p_token: token });
+    await assert.rejects(backend.rpc("bot_checkout_cart", {
+      p_key: randomUUID(), p_phone: phone, p_cart_token: token, p_items: json(items),
+      p_quote_fingerprint: quote.fingerprint, p_payment_method: "cash", p_tracking_token: randomBytes(32).toString("base64url"),
+    }), /Customer order exceeds 5 combos/);
+  }
+  assert.equal((await snapshot(phone)).orders.length, 0);
+  assert.equal(reserve(), before);
+  const items = [...cartItems(4), ...cartItems(1)];
+  const quote = await backend.rpc("quote_cart", { p_items: json(items) }) as { fingerprint: string };
+  const args = { p_key: randomUUID(), p_phone: phone, p_items: json(items), p_quote_fingerprint: quote.fingerprint,
+    p_payment_method: "cash", p_tracking_token: randomBytes(32).toString("base64url"), p_source: "whatsapp" };
+  const order = await backend.rpc("bot_create_order", args) as { order_id: string };
+  assert.deepEqual(await backend.rpc("bot_create_order", args), order);
+  assert.equal(sql(`select sum(quantity) from churru_private.order_items where order_id=${literal(order.order_id)};`), "5");
+  assert.equal((await snapshot(phone)).orders.length, 1);
+  const manualItems = cartItems(6);
+  const manualQuote = await backend.rpc("quote_cart", { p_items: json(manualItems) }) as { fingerprint: string };
+  const manual = staffRpc("admin_create_manual_order", { p_key: randomUUID(), p_phone: "+15550000759", p_items: manualItems,
+    p_quote_fingerprint: manualQuote.fingerprint, p_payment_method: "cash", p_tracking_token: randomBytes(32).toString("base64url") });
+  assert.equal(sql(`select sum(quantity) from churru_private.order_items where order_id=${literal(manual.order_id)};`), "6");
 });

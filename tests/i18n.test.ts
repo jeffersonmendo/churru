@@ -15,6 +15,7 @@ import { operationFeedback, validateOperation } from "../lib/admin/validation";
 import { money, dateTime } from "../lib/admin/format";
 import { BusinessStatus } from "../components/admin/business-status";
 import { OrderCard } from "../components/admin/order-card";
+import { OrderContents } from "../components/admin/order-contents";
 import { OrderConfirmation } from "../components/admin/order-confirmation";
 import { ServiceSummary } from "../components/admin/service-summary";
 import { ServiceConnectionNotice } from "../components/admin/service-live-status";
@@ -436,6 +437,78 @@ test("service cards expose only stage-specific information and one full-card tri
       assert.ok(!html.includes("focus-within:ring"));
     }
   }
+});
+
+test("cards and drawer contents show combo groups once, with prices only when requested", () => {
+  const order = {
+    id: "order",
+    order_number: 43,
+    status: "confirmed",
+    kitchen_status: "preparing",
+    items: [
+      {
+        id: "combo-line",
+        combo_name: "Personal combo",
+        quantity: 2,
+        unit_price_cents: 1800,
+      },
+    ],
+    components: [
+      {
+        id: "food",
+        order_item_id: "combo-line",
+        product_id: "churro",
+        name: "Ham churro",
+        image_url: "/ham.png",
+        category: "churros",
+        quantity: 4,
+      },
+      {
+        id: "bag",
+        order_item_id: "combo-line",
+        product_id: "bag",
+        name: "Paper bag",
+        category: "packaging",
+        quantity: 2,
+      },
+    ],
+  };
+  for (const locale of routing.locales) {
+    for (const stage of ["preparing", "packing"]) {
+      const html = render(
+        createElement(OrderCard, {
+          order: { ...order, kitchen_status: stage },
+          kitchenOnly: false,
+          onOpen() {},
+        }),
+        locale,
+      );
+      assert.equal((html.match(/1 × Personal combo/g) ?? []).length, 2);
+      assert.equal((html.match(/>Ham churro<\/span>/g) ?? []).length, 2);
+      assert.equal((html.match(/<img /g) ?? []).length, 2);
+      assert.ok(html.includes('src="/ham.png"'));
+      assert.ok(!html.includes("Paper bag"));
+      assert.ok(!html.includes(money(3600, locale)));
+    }
+    const html = render(
+      createElement(OrderContents, { order, showPrices: true }),
+      locale,
+    );
+    assert.equal((html.match(/>Ham churro<\/span>/g) ?? []).length, 2);
+    assert.equal((html.match(/<img /g) ?? []).length, 2);
+    assert.ok(html.includes("×2"));
+    assert.ok(html.includes(money(1800, locale)));
+    assert.ok(!html.includes("Paper bag"));
+  }
+  const drawer = readFileSync(
+    new URL("../components/admin/order-drawer.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(
+    drawer.includes("<OrderContents order={o} showPrices={!restricted} />"),
+  );
+  assert.ok(!drawer.includes("rows(o.components).map"));
+  assert.ok(!drawer.includes("rows(o.items).map"));
 });
 
 test("report confirmation identifies the order and explicitly leaves its stage unchanged", () => {

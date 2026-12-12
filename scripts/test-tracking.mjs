@@ -102,10 +102,10 @@ try {
       .getByRole("list", { name: "Estado de tu pedido" })
       .locator(":scope > li"),
   ).toHaveCount(6);
-  await expect(page.locator('img[src="/logo.svg"]')).toBeVisible();
+  await expect(page.locator('.brand-mark img[src="/churru-mark.svg"]')).toBeVisible();
   await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
   const statusCard = page.locator('[aria-labelledby="tracking-status-title"]');
-  await expect(statusCard.locator('img[src="/logo.svg"]')).toBeVisible();
+  await expect(statusCard.locator('.brand-mark img[src="/churru-mark.svg"]')).toBeVisible();
   await expect(statusCard.locator('[aria-label^="Tu pedido #"]')).toHaveText(
     /^#\d+$/,
   );
@@ -130,7 +130,8 @@ try {
   await expect(
     page.locator('[aria-labelledby="tracking-selection-title"] li li'),
   ).toHaveCount(3);
-  const wordmark = page.getByText("Churru", { exact: true });
+  const wordmark = page.locator(".brand-lockup");
+  await expect(wordmark).toHaveText("churru.");
   expect(await wordmark.evaluate((el) => getComputedStyle(el).color)).toBe(
     await page.locator("h1").evaluate((el) => getComputedStyle(el).color),
   );

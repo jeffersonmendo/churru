@@ -50,7 +50,7 @@ import {
 } from "@/lib/admin/navigation";
 import { AccountMenu } from "./account-menu";
 import { BusinessStatus } from "./business-status";
-import Image from "next/image";
+import { BrandLockup } from "@/components/brand-lockup";
 const icons = [
   KitchenUtensilsIcon,
   DashboardSquare01Icon,
@@ -176,21 +176,14 @@ export function AdminShell({
             <SidebarMenuItem>
               <SidebarMenuButton
                 size="lg"
+                className="h-auto"
                 render={<Link href={homeFor(role)} />}
+                aria-label="Churru"
               >
-                <Image
-                  src="/logo.svg"
-                  alt={t("nextJsLogo")}
-                  width={40}
-                  height={40}
-                  priority
-                />
-                <span className="flex flex-col">
-                  <span className="text-lg font-medium tracking-tight">
-                    {t("churru2")}{" "}
-                  </span>
-                  <span className="text-xs text-muted-foreground">
-                    {t("yourDailyWorkspace")}{" "}
+                <span className="flex flex-col gap-1">
+                  <BrandLockup />
+                  <span className="text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
+                    {t("yourDailyWorkspace")}
                   </span>
                 </span>
               </SidebarMenuButton>
@@ -215,8 +208,7 @@ export function AdminShell({
             className="flex items-center gap-2 md:hidden"
             aria-label={t("churruHome")}
           >
-            <Image src="/logo.svg" alt="" width={32} height={32} />
-            <span className="text-lg tracking-tight">{t("churru3")}</span>
+            <BrandLockup />
           </Link>
           <div className="hidden items-center gap-3 md:flex">
             <SidebarTrigger />
